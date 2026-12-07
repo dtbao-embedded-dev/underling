@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # A tag pushed by hand onto an unreleased commit names a version the files do
+      # not carry; refuse it before publishing anything.
+      - name: The tag matches every version file
+        run: python3 docs/scripts/tool-release.py --check-tag "$GITHUB_REF_NAME"
+
+      - name: Locate the changelog for this tag
+        id: changelog
+        run: |
+          FILE="docs/CHANGELOG/${GITHUB_REF_NAME}.md"
+          if [ ! -f "$FILE" ]; then
+            echo "::error::$FILE is missing — every tag needs its changelog"
+            exit 1
+          fi
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          body_path: ${{ steps.changelog.outputs.file }}

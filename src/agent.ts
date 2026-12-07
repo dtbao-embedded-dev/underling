@@ -39,6 +39,8 @@ How to work:
 - Look before you change anything: list_dir, read_file and grep.
 - Make the smallest change that satisfies the task. Keep the existing style.
 - Verify when the task says how (run the test, build or command it names).
+- Remove anything your verification created that the task did not ask for
+  (caches such as __pycache__, build output, temporary files).
 - All paths are relative to the working directory; you cannot leave it.
 - When done, or when you cannot go further, call finish with a short summary:
   what you changed, how you verified it, and anything left undone.`;

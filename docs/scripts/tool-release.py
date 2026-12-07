@@ -38,7 +38,7 @@ import sys
 import tempfile
 
 # --- edit when a version file moves -----------------------------------------
-VERSION_FILES = ["package.json", ".claude-plugin/plugin.json"]
+VERSION_FILES = ["package.json", "package-lock.json", ".claude-plugin/plugin.json"]
 MAIN = "main"
 DEV = "developing"
 CHANGELOG_DIR = "docs/CHANGELOG"
@@ -238,7 +238,9 @@ def set_version(relpath, version):
     ext = os.path.splitext(relpath)[1]
 
     if ext == ".json":
-        text, n = re.subn(r'"version"\s*:\s*"[^"]*"', f'"version": "{num}"', text, count=1)
+        # package-lock.json carries the root version twice: top level and packages[""].
+        count = 2 if os.path.basename(relpath) == "package-lock.json" else 1
+        text, n = re.subn(r'"version"\s*:\s*"[^"]*"', f'"version": "{num}"', text, count=count)
     elif ext == ".toml":
         text, n = re.subn(r'^version\s*=\s*"[^"]*"', f'version = "{num}"', text,
                           count=1, flags=re.M)

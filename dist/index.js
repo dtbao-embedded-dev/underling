@@ -15956,9 +15956,9 @@ var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
 function isRecursive(inst, stack, resolve2) {
-  const cached2 = recursive.get(inst);
-  if (cached2 !== void 0)
-    return cached2 ? PROVEN : NONE;
+  const cached3 = recursive.get(inst);
+  if (cached3 !== void 0)
+    return cached3 ? PROVEN : NONE;
   if (stack.has(inst))
     return PROVEN;
   stack.add(inst);
@@ -27933,15 +27933,15 @@ function visit(schema, fnOrHandlers) {
   };
   const cache2 = /* @__PURE__ */ new Map();
   function run(s) {
-    const cached2 = cache2.get(s);
-    if (cached2 === RESOLVING) {
+    const cached3 = cache2.get(s);
+    if (cached3 === RESOLVING) {
       return new $ZodLazy({
         type: "lazy",
         getter: () => cache2.get(s)
       });
     }
-    if (cached2 !== void 0)
-      return cached2;
+    if (cached3 !== void 0)
+      return cached3;
     cache2.set(s, RESOLVING);
     const inner = mapInner(s);
     const mapped = fn(inner, inner !== s);
@@ -37624,6 +37624,21 @@ function registerDelegate(server, cfg, gate, deps) {
   );
 }
 
+// src/version.ts
+import { readFileSync as readFileSync5 } from "node:fs";
+var cached2;
+function packageVersion() {
+  if (cached2 === void 0) {
+    try {
+      const pkg = JSON.parse(readFileSync5(new URL("../package.json", import.meta.url), "utf8"));
+      cached2 = pkg.version ?? "unknown";
+    } catch {
+      cached2 = "unknown";
+    }
+  }
+  return cached2;
+}
+
 // src/mcp/status.ts
 async function statusReport(cfg, gate) {
   let health;
@@ -37638,7 +37653,7 @@ async function statusReport(cfg, gate) {
   const window = await contextWindow(cfg);
   const load = gate.stats();
   return [
-    `underling ${"0.0.1"}`,
+    `underling ${packageVersion()}`,
     `endpoint: ${cfg.baseUrl} \u2014 ${health}`,
     `context window: ${window.tokens} tokens (${window.source})`,
     `delegations: ${load.running} running, ${load.queued} queued, limit ${load.limit}`,
@@ -37670,11 +37685,11 @@ async function main() {
   const cfg = loadConfig();
   setLogFile(cfg.logFile);
   const gate = createGate(cfg.maxParallel);
-  const server = new McpServer({ name: "underling", version: "0.0.1" });
+  const server = new McpServer({ name: "underling", version: packageVersion() });
   registerDelegate(server, cfg, gate);
   registerStatus(server, cfg, gate);
   await server.connect(new StdioServerTransport());
-  log("info", `underling ${"0.0.1"} ready \u2014 ${cfg.baseUrl}, model ${cfg.model ?? "(not set)"}, max_parallel ${cfg.maxParallel}`);
+  log("info", `underling ${packageVersion()} ready \u2014 ${cfg.baseUrl}, model ${cfg.model ?? "(not set)"}, max_parallel ${cfg.maxParallel}`);
   void probe(cfg);
 }
 main().catch((e) => {

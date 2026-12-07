@@ -22,6 +22,12 @@
   the rest queue in arrival order.
 - Context budget: old tool output is elided, then old turns dropped, so a long
   delegation stays inside the model's context window.
+- MCP server (stdio) with two tools. `delegate` runs a task on the local model in a
+  tool-calling loop until it calls `finish`, answers without a tool twice, reaches
+  `max_iters` or exceeds `task_timeout`, and returns the summary, files written and
+  `git diff --stat`. `status` shows the endpoint health, the context window in use
+  (configured, reported by the server, or the 32768 fallback), the running/queued
+  delegations and the effective configuration with the API key masked.
 
 ### Changed
 

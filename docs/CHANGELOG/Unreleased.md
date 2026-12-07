@@ -28,9 +28,18 @@
   `git diff --stat`. `status` shows the endpoint health, the context window in use
   (configured, reported by the server, or the 32768 fallback), the running/queued
   delegations and the effective configuration with the API key masked.
+- Claude Code plugin packaging: install with
+  `/plugin install underling --marketplace dtbao-embedded-dev/underling`. Settings for
+  endpoint, model, API key, context window and parallel width are asked at install;
+  blank ones fall back to the config file. Ships the `underling` skill, the
+  `/underling:delegate` and `/underling:status` commands, a `dispatcher` agent and a
+  `UserPromptSubmit` reminder that stays silent unless a prompt asks for the local
+  model or describes bulk mechanical work.
 
 ### Changed
 
+- The release script keeps `.claude-plugin/plugin.json` at the same version as
+  `package.json`.
 - Node.js 20 or later is required (was 18).
 - CI runs the typecheck and fails when the committed `dist/` is out of date.
 

@@ -1,6 +1,6 @@
 # underling
 
-![Version](https://img.shields.io/badge/version-v0.1.0-blue)
+![Version](https://img.shields.io/badge/version-v0.1.1-blue)
 ![License](https://img.shields.io/badge/license-PolyForm--Noncommercial--1.0.0-green)
 ![MCP](https://img.shields.io/badge/MCP-server-8A2BE2)
 ![Node](https://img.shields.io/badge/Node-20%2B-339933)
@@ -179,8 +179,7 @@ The CI workflow is the authoritative build recipe, and fails when the committed
 ## Project structure
 
 ```text
-.claude-plugin/   plugin and marketplace manifests
-.mcp.json         registers the bundled server with the plugin's settings
+.claude-plugin/   plugin manifest (also registers the bundled MCP server) and marketplace
 skills/           underling (when to delegate), delegate and status commands
 agents/           dispatcher subagent
 hooks/            UserPromptSubmit reminder

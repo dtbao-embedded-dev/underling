@@ -4,7 +4,7 @@ category: interface
 purpose: Configuration keys, their sources and precedence, and validation behaviour.
 status: active
 updated: 2026-12-07
-source: src/config.ts, test/config.test.ts, .claude-plugin/plugin.json, .mcp.json
+source: src/config.ts, test/config.test.ts, .claude-plugin/plugin.json
 confidence: confirmed
 verified_at: 2026-12-07
 keywords: UNDERLING_CONFIG, UNDERLING_BASE_URL, UNDERLING_MODEL, context_tokens, max_parallel, profiles, extra_body, shell_path, applyCall, resolveConfig, loadConfig

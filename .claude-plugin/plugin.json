@@ -1,10 +1,18 @@
 {
   "name": "underling",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Delegate self-contained coding tasks to a local LLM subagent over any OpenAI-compatible endpoint.",
-  "author": { "name": "dtbao" },
+  "author": {
+    "name": "dtbao"
+  },
   "license": "PolyForm-Noncommercial-1.0.0",
-  "keywords": ["mcp", "local-llm", "subagent", "delegate", "openai-compatible"],
+  "keywords": [
+    "mcp",
+    "local-llm",
+    "subagent",
+    "delegate",
+    "openai-compatible"
+  ],
   "userConfig": {
     "base_url": {
       "type": "string",
@@ -31,6 +39,21 @@
       "type": "number",
       "title": "Max parallel delegations",
       "description": "How many delegations reach the model server at once; match the server's parallel slots. Blank means 4."
+    }
+  },
+  "mcpServers": {
+    "underling": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/index.js"
+      ],
+      "env": {
+        "UNDERLING_BASE_URL": "${user_config.base_url}",
+        "UNDERLING_MODEL": "${user_config.model}",
+        "UNDERLING_API_KEY": "${user_config.api_key}",
+        "UNDERLING_CONTEXT_TOKENS": "${user_config.context_tokens}",
+        "UNDERLING_MAX_PARALLEL": "${user_config.max_parallel}"
+      }
     }
   }
 }

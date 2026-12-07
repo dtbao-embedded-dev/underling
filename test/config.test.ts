@@ -32,6 +32,15 @@ describe("resolveConfig precedence", () => {
     expect(cfg.contextTokens).toBe(4096);
   });
 
+  it("treats an unsubstituted plugin placeholder as unset", () => {
+    const cfg = resolveConfig({
+      file: { model: "file-model" },
+      env: { UNDERLING_MODEL: "${user_config.model}", UNDERLING_MAX_PARALLEL: "${user_config.max_parallel}" },
+    });
+    expect(cfg.model).toBe("file-model");
+    expect(cfg.maxParallel).toBe(DEFAULTS.maxParallel);
+  });
+
   it("parses typed environment values", () => {
     const cfg = resolveConfig({
       file: undefined,

@@ -36769,7 +36769,7 @@ function layerFromEnv(env) {
   const obj = {};
   for (const key of Object.keys(SCALARS)) {
     const raw = env[`UNDERLING_${key.toUpperCase()}`];
-    if (raw === void 0 || raw.trim() === "") continue;
+    if (raw === void 0 || raw.trim() === "" || /^\$\{user_config\.[^}]*\}$/.test(raw.trim())) continue;
     obj[key] = parseEnvValue(key, raw.trim());
   }
   return layerFromObject(obj, Object.keys(SCALARS), "environment");

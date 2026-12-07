@@ -146,8 +146,9 @@ function layerFromEnv(env: Record<string, string | undefined>): Partial<Config> 
   const obj: Record<string, unknown> = {};
   for (const key of Object.keys(SCALARS) as ScalarKey[]) {
     const raw = env[`UNDERLING_${key.toUpperCase()}`];
-    // Plugin user settings left blank arrive as empty strings: treat as unset.
-    if (raw === undefined || raw.trim() === "") continue;
+    // Plugin user settings left blank arrive as empty strings, or possibly as the
+    // unsubstituted `${user_config.x}` placeholder: both mean unset.
+    if (raw === undefined || raw.trim() === "" || /^\$\{user_config\.[^}]*\}$/.test(raw.trim())) continue;
     obj[key] = parseEnvValue(key, raw.trim());
   }
   return layerFromObject(obj, Object.keys(SCALARS) as ScalarKey[], "environment");

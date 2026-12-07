@@ -1,0 +1,121 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runDelegation, type AgentDeps } from "../src/agent.js";
+import { DEFAULTS, type Config } from "../src/config.js";
+import { BackendError, type ChatRequest, type ChatResult, type ToolCall } from "../src/llm.js";
+
+let root: string;
+const cfg: Config = { ...DEFAULTS, model: "fake-model", contextTokens: 32768, allowShell: false };
+
+const call = (id: string, name: string, args: unknown): ToolCall =>
+  ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+const reply = (content: string | null, calls?: ToolCall[]): ChatResult =>
+  ({ message: { role: "assistant", content, ...(calls ? { tool_calls: calls } : {}) }, finishReason: "stop", usage: undefined });
+
+/** A model that plays back a fixed script and records what it was sent. */
+function scripted(steps: ChatResult[]): AgentDeps & { seen: ChatRequest[] } {
+  const seen: ChatRequest[] = [];
+  return {
+    seen,
+    chat: async (_ep, req) => {
+      seen.push(structuredClone(req));
+      const next = steps.shift();
+      if (!next) throw new Error("script exhausted");
+      return next;
+    },
+  };
+}
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "underling-agent-")));
+  writeFileSync(join(root, "readme.txt"), "hello");
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["add", "."], { cwd: root });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd: root });
+});
+
+describe("runDelegation", () => {
+  it("runs tools until finish and reports files and git changes", async () => {
+    const deps = scripted([
+      reply(null, [call("1", "list_dir", {})]),
+      reply(null, [call("2", "write_file", { path: "out.txt", content: "done" })]),
+      reply(null, [call("3", "finish", { summary: "created out.txt" })]),
+    ]);
+    const r = await runDelegation(cfg, { task: "create out.txt", workingDir: root, readOnly: false }, deps);
+    expect(r.status).toBe("finished");
+    expect(r.iterations).toBe(3);
+    expect(r.summary).toBe("created out.txt");
+    expect(r.touched).toEqual(["out.txt"]);
+    expect(r.changes).toContain("out.txt");
+    expect(readFileSync(join(root, "out.txt"), "utf8")).toBe("done");
+    // The tool result went back to the model, paired with its call id.
+    const second = deps.seen[1]!.messages.at(-1)!;
+    expect(second).toMatchObject({ role: "tool", tool_call_id: "1" });
+    expect(second.content).toContain("readme.txt");
+  });
+
+  it("sends only read tools in read-only mode and refuses a write", async () => {
+    const deps = scripted([
+      reply(null, [call("1", "write_file", { path: "x.txt", content: "x" })]),
+      reply(null, [call("2", "finish", { summary: "could not write" })]),
+    ]);
+    const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
+    expect(deps.seen[0]!.tools.map((t) => t.function.name).sort()).toEqual(["finish", "grep", "list_dir", "read_file"]);
+    expect(existsSync(join(root, "x.txt"))).toBe(false);
+    expect(r.status).toBe("finished");
+  });
+
+  it("nudges once when the model answers without a tool, then stops", async () => {
+    const deps = scripted([reply("I will look around."), reply("All good, nothing to change.")]);
+    const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: false }, deps);
+    expect(r.status).toBe("answered");
+    expect(r.summary).toBe("All good, nothing to change.");
+    expect(deps.seen[1]!.messages.at(-1)).toMatchObject({ role: "user" });
+  });
+
+  it("answers malformed tool arguments with an error the model can fix", async () => {
+    const bad: ToolCall = { id: "1", type: "function", function: { name: "read_file", arguments: "{oops" } };
+    const deps = scripted([reply(null, [bad]), reply(null, [call("2", "finish", { summary: "ok" })])]);
+    await runDelegation(cfg, { task: "t", workingDir: root, readOnly: false }, deps);
+    expect(deps.seen[1]!.messages.at(-1)!.content).toMatch(/not valid JSON/);
+  });
+
+  it("stops at max_iters", async () => {
+    const loop = Array.from({ length: 5 }, (_, i) => reply(null, [call(String(i), "list_dir", {})]));
+    const r = await runDelegation({ ...cfg, maxIters: 3 }, { task: "t", workingDir: root, readOnly: false }, scripted(loop));
+    expect(r.status).toBe("max_iters");
+    expect(r.iterations).toBe(3);
+  });
+
+  it("stops at the task timeout", async () => {
+    const deps: AgentDeps = {
+      chat: (_ep, _req, signal) => new Promise((_res, rej) => signal?.addEventListener("abort", () => rej(signal.reason))),
+    };
+    const started = Date.now();
+    const r = await runDelegation({ ...cfg, taskTimeoutSec: 1 }, { task: "t", workingDir: root, readOnly: false }, deps);
+    expect(r.status).toBe("timeout");
+    expect(Date.now() - started).toBeLessThan(4000);
+  });
+
+  it("reports a backend failure as an error result", async () => {
+    const deps: AgentDeps = { chat: async () => { throw new BackendError("cannot reach http://x: ECONNREFUSED", true); } };
+    const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: false }, deps);
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/ECONNREFUSED/);
+  });
+
+  it("refuses to start without a model", async () => {
+    const r = await runDelegation({ ...cfg, model: undefined }, { task: "t", workingDir: root, readOnly: false }, scripted([]));
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/model/);
+  });
+
+  it("refuses a working_dir that does not exist", async () => {
+    const r = await runDelegation(cfg, { task: "t", workingDir: join(root, "nope"), readOnly: false }, scripted([]));
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/working_dir/);
+  });
+});

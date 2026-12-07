@@ -81,6 +81,25 @@ describe("resolveConfig precedence", () => {
   });
 });
 
+describe("usage log", () => {
+  it("defaults to usage.jsonl under the home directory, and is off without one", () => {
+    const home = join(tmpdir(), "h");
+    expect(resolveConfig({ file: undefined, env: {}, home }).usageLog).toBe(join(home, ".underling", "usage.jsonl"));
+    expect(resolveConfig({ file: undefined, env: {} }).usageLog).toBeUndefined();
+  });
+
+  it("takes an explicit path, and off disables it", () => {
+    const home = join(tmpdir(), "h");
+    expect(resolveConfig({ file: { usage_log: "/l/u.jsonl" }, env: {}, home }).usageLog).toBe("/l/u.jsonl");
+    expect(resolveConfig({ file: undefined, env: { UNDERLING_USAGE_LOG: "off" }, home }).usageLog).toBeUndefined();
+  });
+
+  it("reads max_failures, defaulting to 3", () => {
+    expect(resolveConfig({ file: undefined, env: {} }).maxFailures).toBe(3);
+    expect(resolveConfig({ file: undefined, env: { UNDERLING_MAX_FAILURES: "5" } }).maxFailures).toBe(5);
+  });
+});
+
 describe("validation", () => {
   it("rejects a non-numeric number and names the key", () => {
     expect(() => resolveConfig({ file: undefined, env: { UNDERLING_MAX_PARALLEL: "many" } }))

@@ -4,8 +4,8 @@ Authoritative guidance for Claude Code in this repository. Read it before changi
 any file.
 
 - **Project**: underling — Claude Code plugin that delegates self-contained coding tasks to a local LLM subagent over an OpenAI-compatible endpoint via MCP.
-- **Type**: MCP server (`mcp-server`)
-- **Version**: v0.0.1
+- **Type**: Claude Code plugin bundling a stdio MCP server (TypeScript, Node 20+)
+- **Version**: see `package.json` (the README badge mirrors it)
 - **License**: PolyForm-Noncommercial-1.0.0 © 2026 dtbao
 
 ---
@@ -74,12 +74,28 @@ Application code is organised as modules of functions — one concern per module
 
 - One concern per module. A module exports functions; it does not export a class
   that exists only to hold them.
-- Data flows one way: the view renders what the presenter hands it, the presenter
-  calls the model, the model owns the rules. The view never reaches into the model.
+- Side effects live in `src/index.ts` only: it loads the configuration, registers the
+  MCP tools and connects stdio. Every other module is importable and testable alone.
+- One module per MCP tool in `src/mcp/` (handler plus zod schema) and one module per
+  subagent tool in `src/tools/`, registered in `src/tools/index.ts`. A new tool is a
+  new module, not a branch in an existing one.
+- `src/agent.ts` (the delegation loop) never imports the MCP SDK; it takes its model
+  call as a dependency so tests drive it with a scripted fake.
+- stdout is the MCP JSON-RPC channel. Diagnostics go through `src/log.ts` (stderr and
+  the optional `log_file`); never `console.log`.
+- Every path a subagent names goes through `openSandbox(...).resolve()`; no tool
+  touches the filesystem with a raw path.
+- `dist/index.js` is the committed bundle the plugin runs. After any change under
+  `src/`, run `npm run build` and commit `dist/` with it; CI fails on a stale bundle.
+- The MCP server is declared in `.claude-plugin/plugin.json` `mcpServers`. Never add a
+  root `.mcp.json`: Claude Code also reads it as the project's own MCP config inside a
+  clone, where `${CLAUDE_PLUGIN_ROOT}` is unset.
+- Configuration keys are snake_case in the config file and `UNDERLING_<KEY>` in the
+  environment; a new key gets a schema entry in `src/config.ts`, a test and a README row.
+- Write all code fresh. Do not paste third-party source, and do not name or link a
+  project this one was compared with.
 - A function that needs more than its arguments to be understood is doing two jobs.
 - Match the style already present in the file being edited.
-
-
 
 ---
 
@@ -99,7 +115,12 @@ The version lives in these files and nowhere else — `docs/scripts/tool-release
 rewrites all of them, so never edit one by hand:
 
 - `package.json`
+- `package-lock.json` (both root version fields)
+- `.claude-plugin/plugin.json`
 - `README.md` (the version badge)
+
+The server reads its version from `package.json` at run time, so a release never
+changes `dist/`.
 
 ---
 
@@ -134,8 +155,7 @@ Cutting `v0.2.0`, in this order:
 3. **Release.** `python docs/scripts/tool-release.py v0.2.0`. The script then:
    - renames `Unreleased.md` to `v0.2.0.md`
    - rewrites the version badge in `README.md`
-   - rewrites every version file listed above, and the crate's own entry in a
-     tracked `Cargo.lock` beside a `Cargo.toml`
+   - rewrites every version file listed above
    - commits exactly those files as `chore(release): v0.2.0`
    - tags the release commit `v0.2.0`
    - merges the current branch into `developing`, then `developing` into `main`
@@ -185,4 +205,7 @@ explain.
 - Do not edit a version file or the README badge by hand — run `tool-release.py`
 - Do not tag a release by hand — `tool-release.py` writes the notes, the versions and the tag together
 - Do not push without being asked to in that turn
-- Do not put business logic in the view layer
+- Do not write to stdout from the server — it carries the MCP protocol
+- Do not change `src/` without rebuilding and committing `dist/index.js`
+- Do not add a root `.mcp.json`
+- Do not commit backend URLs, model names or keys of a real deployment — they belong in `~/.underling/config.json`

@@ -3,9 +3,25 @@
   "version": "0.0.1",
   "description": "Claude Code plugin that delegates self-contained coding tasks to a local LLM subagent over an OpenAI-compatible endpoint via MCP.",
   "license": "PolyForm-Noncommercial-1.0.0",
+  "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
-    "build": "echo \"TODO: build\"",
-    "test": "echo \"TODO: test\""
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "node scripts/build.mjs",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

@@ -6,7 +6,15 @@
 
 ### Added
 
+- Configuration loaded from `~/.underling/config.json` (or the file named by
+  `UNDERLING_CONFIG`), overridden by `UNDERLING_*` environment variables, named
+  profiles and per-call arguments. Invalid values are rejected with the key named.
+- TypeScript toolchain: `npm run typecheck`, `npm test` (vitest), `npm run build`
+  (esbuild bundle `dist/index.js`, committed so a git-installed plugin needs no build).
+
 ### Changed
+
+- CI runs the typecheck and fails when the committed `dist/` is out of date.
 
 ### Fixed
 

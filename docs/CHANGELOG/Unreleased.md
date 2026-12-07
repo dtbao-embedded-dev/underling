@@ -38,8 +38,9 @@
 
 ### Changed
 
-- The release script keeps `.claude-plugin/plugin.json` at the same version as
-  `package.json`.
+- The release script keeps `.claude-plugin/plugin.json` and `package-lock.json` at
+  the same version as `package.json`. The server reads its version from
+  `package.json` at run time, so a release never changes the committed bundle.
 - Node.js 20 or later is required (was 18).
 - CI runs the typecheck and fails when the committed `dist/` is out of date.
 

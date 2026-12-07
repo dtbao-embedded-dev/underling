@@ -11,8 +11,7 @@ import { listModels } from "./llm.js";
 import { log, setLogFile } from "./log.js";
 import { registerDelegate } from "./mcp/delegate.js";
 import { registerStatus } from "./mcp/status.js";
-
-declare const __UNDERLING_VERSION__: string;
+import { packageVersion } from "./version.js";
 
 /** Startup probe: warn early, never fail — the endpoint may come up later. */
 async function probe(cfg: ReturnType<typeof loadConfig>): Promise<void> {
@@ -31,11 +30,11 @@ async function main(): Promise<void> {
   const cfg = loadConfig();
   setLogFile(cfg.logFile);
   const gate = createGate(cfg.maxParallel);
-  const server = new McpServer({ name: "underling", version: __UNDERLING_VERSION__ });
+  const server = new McpServer({ name: "underling", version: packageVersion() });
   registerDelegate(server, cfg, gate);
   registerStatus(server, cfg, gate);
   await server.connect(new StdioServerTransport());
-  log("info", `underling ${__UNDERLING_VERSION__} ready — ${cfg.baseUrl}, model ${cfg.model ?? "(not set)"}, max_parallel ${cfg.maxParallel}`);
+  log("info", `underling ${packageVersion()} ready — ${cfg.baseUrl}, model ${cfg.model ?? "(not set)"}, max_parallel ${cfg.maxParallel}`);
   void probe(cfg);
 }
 

@@ -7,8 +7,7 @@ import { describeConfig, type Config } from "../config.js";
 import { contextWindow, endpointOf } from "../context-window.js";
 import type { Gate } from "../gate.js";
 import { listModels } from "../llm.js";
-
-declare const __UNDERLING_VERSION__: string;
+import { packageVersion } from "../version.js";
 
 export async function statusReport(cfg: Config, gate: Gate): Promise<string> {
   let health: string;
@@ -23,7 +22,7 @@ export async function statusReport(cfg: Config, gate: Gate): Promise<string> {
   const window = await contextWindow(cfg);
   const load = gate.stats();
   return [
-    `underling ${__UNDERLING_VERSION__}`,
+    `underling ${packageVersion()}`,
     `endpoint: ${cfg.baseUrl} — ${health}`,
     `context window: ${window.tokens} tokens (${window.source})`,
     `delegations: ${load.running} running, ${load.queued} queued, limit ${load.limit}`,

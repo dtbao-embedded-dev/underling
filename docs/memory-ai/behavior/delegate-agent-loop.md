@@ -7,7 +7,7 @@ updated: 2026-12-07
 source: src/agent.ts, src/mcp/delegate.ts, src/mcp/status.ts, src/context.ts, src/context-window.ts, src/gate.ts, src/llm.ts, src/sandbox.ts, src/shell.ts, src/tools/index.ts, src/tools/types.ts, src/tools/read-file.ts, src/tools/list-dir.ts, src/tools/grep.ts, src/tools/write-file.ts, src/tools/edit-file.ts, src/tools/shell.ts, src/tools/finish.ts, src/log.ts, src/git-report.ts, test/agent.test.ts, test/mcp.test.ts, test/tools.test.ts, test/sandbox.test.ts, test/context.test.ts, test/gate.test.ts, test/llm.test.ts
 confidence: confirmed
 verified_at: 2026-12-07
-keywords: runDelegation, delegate, status, finish, answered, max_iters, task_timeout, trimToBudget, createGate, openSandbox, resolveShell, gitChangeReport
+keywords: runDelegation, LocalUsage, delegate, status, finish, answered, max_iters, task_timeout, trimToBudget, createGate, openSandbox, resolveShell, gitChangeReport
 order: 1
 ---
 
@@ -28,6 +28,8 @@ order: 1
 6. End states: `finished` (finish called), `answered` (two replies without tools —
    one nudge in between), `max_iters`, `timeout` (task_timeout aborts the request),
    `error` (backend failure; MCP result `isError`).
+7. The result also carries `usage` (local input/output tokens, `estimated` flag);
+   `delegate` records it and the attempt in the [usage ledger](usage-ledger.md).
 
 ## Rules
 

@@ -107,6 +107,23 @@ describe("runDelegation", () => {
     expect(r.error).toMatch(/ECONNREFUSED/);
   });
 
+  it("adds up the tokens the server reports and estimates the calls it does not", async () => {
+    const withUsage = (r: ChatResult, prompt: number, completion: number): ChatResult =>
+      ({ ...r, usage: { prompt_tokens: prompt, completion_tokens: completion } });
+    const reported = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, scripted([
+      withUsage(reply(null, [call("1", "list_dir", {})]), 100, 20),
+      withUsage(reply(null, [call("2", "finish", { summary: "ok" })]), 150, 30),
+    ]));
+    expect(reported.usage).toEqual({ input: 250, output: 50, estimated: false });
+
+    const unreported = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, scripted([
+      reply(null, [call("1", "finish", { summary: "ok" })]),
+    ]));
+    expect(unreported.usage.estimated).toBe(true);
+    expect(unreported.usage.output).toBeGreaterThan(0);
+    expect(unreported.usage.input).toBeGreaterThan(0);
+  });
+
   it("refuses to start without a model", async () => {
     const r = await runDelegation({ ...cfg, model: undefined }, { task: "t", workingDir: root, readOnly: false }, scripted([]));
     expect(r.status).toBe("error");

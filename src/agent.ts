@@ -22,6 +22,9 @@ export type AgentDeps = {
 
 export type DelegationStatus = "finished" | "answered" | "max_iters" | "timeout" | "error";
 
+/** Tokens the local model read and wrote; `estimated` when the server reported none. */
+export type LocalUsage = { input: number; output: number; estimated: boolean };
+
 export type DelegationResult = {
   status: DelegationStatus;
   summary: string;
@@ -30,6 +33,7 @@ export type DelegationResult = {
   changes: string;
   error?: string;
   model?: string;
+  usage: LocalUsage;
 };
 
 const SYSTEM_PROMPT = `You are a coding subagent. Another AI assistant handed you one task.
@@ -57,12 +61,27 @@ function parseArgs(raw: string): Record<string, unknown> | string {
   }
 }
 
+/** Add one model call to the running total, estimating whatever the server left out. */
+function addUsage(
+  total: LocalUsage,
+  reported: { prompt_tokens?: number; completion_tokens?: number } | undefined,
+  promptEstimate: number,
+  replyEstimate: number,
+): void {
+  const input = reported?.prompt_tokens;
+  const output = reported?.completion_tokens;
+  if (input === undefined || output === undefined) total.estimated = true;
+  total.input += input ?? promptEstimate;
+  total.output += output ?? replyEstimate;
+}
+
 export async function runDelegation(
   cfg: Config,
   input: DelegateInput,
   deps: AgentDeps = { chat: realChat },
 ): Promise<DelegationResult> {
-  const base = { iterations: 0, touched: [] as string[], changes: "", model: cfg.model };
+  const usage: LocalUsage = { input: 0, output: 0, estimated: false };
+  const base = { iterations: 0, touched: [] as string[], changes: "", model: cfg.model, usage };
   if (!cfg.model) {
     return { ...base, status: "error", summary: "", error: "no model configured: set model in the plugin settings, UNDERLING_MODEL or ~/.underling/config.json" };
   }
@@ -102,7 +121,7 @@ export async function runDelegation(
   const done = async (status: DelegationStatus, summary: string, error?: string): Promise<DelegationResult> => {
     clearTimeout(timer);
     const changes = input.readOnly ? "" : await gitChangeReport(sandbox.root);
-    return { status, summary, iterations, touched: [...ctx.touched].sort(), changes, model: cfg.model, ...(error ? { error } : {}) };
+    return { status, summary, iterations, touched: [...ctx.touched].sort(), changes, model: cfg.model, usage, ...(error ? { error } : {}) };
   };
 
   try {
@@ -126,6 +145,7 @@ export async function runDelegation(
       if (prompt) ratio = Math.min(4, Math.max(0.5, prompt / (estimateTokens(messages) + toolTokens)));
 
       const { message } = result;
+      addUsage(usage, result.usage, estimateTokens(messages) + toolTokens, estimateTokens([message]));
       messages.push(message);
       const calls = message.tool_calls ?? [];
       if (calls.length === 0) {

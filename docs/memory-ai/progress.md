@@ -10,7 +10,7 @@ updated: 2026-12-07
 ## What works
 
 - MCP server with `delegate` and `status`; agent loop, sandbox, shell, gate, context trimming.
-- Plugin packaging (manifest, marketplace, .mcp.json, 3 skills, dispatcher agent, nudge hook); `claude plugin validate` passes.
+- Plugin packaging (manifest with inline mcpServers, marketplace, 3 skills, dispatcher agent, nudge hook); `claude plugin validate` passes.
 - 78 tests (vitest) incl. a stdio MCP test against the bundle; live runs on the user's vLLM server.
 
 ## What's left

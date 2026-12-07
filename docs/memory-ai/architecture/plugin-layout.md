@@ -4,10 +4,10 @@ category: architecture
 purpose: File layout of the Claude Code plugin and its bundled MCP server, and how it is built.
 status: active
 updated: 2026-12-07
-source: .claude-plugin/plugin.json, test/plugin.test.ts, vitest.config.ts, .claude-plugin/marketplace.json, .mcp.json, skills/underling/SKILL.md, skills/delegate/SKILL.md, skills/status/SKILL.md, agents/dispatcher.md, hooks/hooks.json, hooks/nudge.mjs, scripts/build.mjs, src/index.ts, docs/scripts/tool-release.py, .github/workflows/ci.yml
+source: .claude-plugin/plugin.json, test/plugin.test.ts, vitest.config.ts, .claude-plugin/marketplace.json, skills/underling/SKILL.md, skills/delegate/SKILL.md, skills/status/SKILL.md, agents/dispatcher.md, hooks/hooks.json, hooks/nudge.mjs, scripts/build.mjs, src/index.ts, docs/scripts/tool-release.py, .github/workflows/ci.yml
 confidence: confirmed
 verified_at: 2026-12-07
-keywords: .claude-plugin/plugin.json, .mcp.json, userConfig, dist/index.js, VERSION_FILES, dispatcher, nudge.mjs, --plugin-dir
+keywords: .claude-plugin/plugin.json, mcpServers, userConfig, dist/index.js, VERSION_FILES, dispatcher, nudge.mjs, --plugin-dir
 order: 2
 ---
 
@@ -19,9 +19,8 @@ order: 2
 
 | Path | Holds |
 |------|-------|
-| `.claude-plugin/plugin.json` | Manifest; `userConfig` asks base_url, model, api_key (sensitive), context_tokens, max_parallel — no defaults, so blanks fall through to the config file |
+| `.claude-plugin/plugin.json` | Manifest; `userConfig` asks base_url, model, api_key (sensitive), context_tokens, max_parallel — no defaults, so blanks fall through to the config file. `mcpServers.underling`: `node ${CLAUDE_PLUGIN_ROOT}/dist/index.js`, env `UNDERLING_*` = `${user_config.*}`. Declared inline, never in a root `.mcp.json`: Claude Code reads that file as the project's MCP config when run inside a clone, where `${CLAUDE_PLUGIN_ROOT}` is unset and the server fails |
 | `.claude-plugin/marketplace.json` | Single-plugin marketplace, `source: "./"`, no version field |
-| `.mcp.json` | Server `underling`: `node ${CLAUDE_PLUGIN_ROOT}/dist/index.js`, env `UNDERLING_*` = `${user_config.*}` |
 | `skills/underling` | Model-invoked guidance: when to delegate, writing a self-contained task |
 | `skills/delegate`, `skills/status` | `/underling:delegate <task>`, `/underling:status` (`disable-model-invocation`) |
 | `agents/dispatcher.md` | Subagent that splits bulk work into parallel delegations and checks results |

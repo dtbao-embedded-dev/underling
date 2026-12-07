@@ -66,7 +66,7 @@ The plugin adds:
 
 | Part | Name | What it does |
 |------|------|--------------|
-| MCP tools | `delegate`, `status` | Run a delegation; show configuration and endpoint health |
+| MCP tools | `delegate`, `outcome`, `status` | Run a delegation; report its review; show configuration, endpoint health and the usage log |
 | Skill | `underling` | Tells Claude when to delegate and how to write a self-contained task |
 | Commands | `/underling:delegate <task>`, `/underling:status` | Delegate on demand; check the setup |
 | Agent | `dispatcher` | Splits bulk work into parallel delegations and checks the results |
@@ -95,6 +95,7 @@ The `delegate` tool's arguments:
 |----------|----------|---------|
 | `task` | yes | One complete instruction with acceptance criteria; the subagent cannot see the conversation |
 | `working_dir` | no | Absolute path; every file and shell operation is confined to it. Default: the server's working directory |
+| `task_key` | no | Omit on the first attempt; pass the returned key on a retry so failures are counted per task |
 | `read_only` | no | `true` removes write, edit and shell |
 | `profile` | no | A named profile from the config file |
 | `model`, `temperature`, `max_iters` | no | Overrides for this call |
@@ -102,6 +103,24 @@ The `delegate` tool's arguments:
 A delegation ends when the model calls `finish` (`finished`), answers twice
 without calling a tool (`answered`), reaches `max_iters`, or exceeds
 `task_timeout`. A backend failure returns an error result instead.
+
+### Usage log and escalation
+
+Every delegation appends a line to the usage log (`~/.underling/usage.jsonl` by
+default): the working directory, the task key, the attempt number, the status, the
+tokens the local model read and wrote, and an estimate of the tokens of the task
+text. `status` sums it per working directory; *net saved* is local output minus the
+task text, a rough measure of the output the calling model did not have to write
+(local output also counts tool-call JSON, so it runs high).
+
+After reviewing a delegation, the caller reports it with the `outcome` tool
+(`task_key`, `working_dir`, `verdict` `pass` or `fail`, optional `note`). An
+attempt also counts as failed when it stops at `max_iters` or `task_timeout`, or
+when the same `task_key` is delegated again before it was judged; a backend error
+does not count. When a task reaches `max_failures` failures, an `escalated` line is
+logged, the result tells the caller to write the change itself, and further
+delegations of that key are refused. Counts live in the server process and restart
+with it; the log file keeps the history.
 
 ## Configuration
 
@@ -142,6 +161,8 @@ The config file is the JSON file named by `UNDERLING_CONFIG`, else
 | `tool_result_cap` | `UNDERLING_TOOL_RESULT_CAP` | 12000 | Characters of a tool result fed back to the model |
 | `extra_body` | `UNDERLING_EXTRA_BODY` (JSON) | `{}` | Fields merged into every request, e.g. `{"top_k": 20}` |
 | `log_file` | `UNDERLING_LOG_FILE` | — | Also append diagnostics here (they always go to stderr) |
+| `usage_log` | `UNDERLING_USAGE_LOG` | `~/.underling/usage.jsonl` | JSONL usage log of delegations, outcomes and escalations; `off` disables it |
+| `max_failures` | `UNDERLING_MAX_FAILURES` | 3 | Failed attempts on one task before it is escalated back to the caller |
 | `profile` | `UNDERLING_PROFILE` | — | Profile applied when a call names none |
 | `profiles` | — | `{}` | Named presets of `base_url`, `model`, `api_key`, `context_tokens`, `max_output_tokens`, `temperature`, `extra_body` |
 
@@ -186,6 +207,9 @@ hooks/            UserPromptSubmit reminder
 src/
   index.ts        entry: config, tool registration, stdio
   mcp/            one module per MCP tool
+  attempts.ts     attempt and failure counts per task
+  ledger.ts       usage log (JSONL) and its summary
+  escalation.ts   handing a failing task back to the caller
   agent.ts        the delegation loop
   tools/          one module per subagent tool
   config.ts       layered configuration

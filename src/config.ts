@@ -34,6 +34,10 @@ export type Config = ModelSettings & {
   shellTimeoutSec: number;
   toolResultCap: number;
   logFile: string | undefined;
+  /** JSONL usage ledger; undefined when off. */
+  usageLog: string | undefined;
+  /** Failed attempts on one task before it is handed back to the caller. */
+  maxFailures: number;
   profiles: Record<string, Partial<ModelSettings>>;
   profile: string | undefined;
   configPath: string | undefined;
@@ -57,6 +61,8 @@ export const DEFAULTS: Config = {
   shellTimeoutSec: 120,
   toolResultCap: 12000,
   logFile: undefined,
+  usageLog: undefined,
+  maxFailures: 3,
   profiles: {},
   profile: undefined,
   configPath: undefined,
@@ -82,6 +88,8 @@ const SCALARS = {
   shell_timeout: ["shellTimeoutSec", posInt],
   tool_result_cap: ["toolResultCap", posInt],
   log_file: ["logFile", z.string().min(1)],
+  usage_log: ["usageLog", z.string().min(1)],
+  max_failures: ["maxFailures", posInt],
   profile: ["profile", z.string().min(1)],
 } as const satisfies Record<string, readonly [keyof Config, z.ZodType]>;
 
@@ -92,7 +100,7 @@ const PROFILE_KEYS = [
 
 const NUMBER_KEYS = new Set<ScalarKey>([
   "context_tokens", "max_output_tokens", "temperature", "max_parallel", "max_iters",
-  "request_timeout", "retries", "task_timeout", "shell_timeout", "tool_result_cap",
+  "request_timeout", "retries", "task_timeout", "shell_timeout", "tool_result_cap", "max_failures",
 ]);
 
 function check(key: string, schema: z.ZodType, value: unknown, where: string): unknown {
@@ -178,10 +186,20 @@ export function resolveConfig(input: {
   file: Record<string, unknown> | undefined;
   env: Record<string, string | undefined>;
   configPath?: string;
+  /** Home directory for the default usage log; without it the log stays off unless set. */
+  home?: string;
 }): Config {
   const fileLayer = input.file ? layerFromFile(input.file, input.configPath ?? "config file") : {};
   const envLayer = layerFromEnv(input.env);
-  return { ...DEFAULTS, ...fileLayer, ...envLayer, configPath: input.configPath };
+  const cfg: Config = { ...DEFAULTS, ...fileLayer, ...envLayer, configPath: input.configPath };
+  return { ...cfg, usageLog: usageLogPath(cfg.usageLog, input.home) };
+}
+
+/** `off` disables the ledger; unset means ~/.underling/usage.jsonl. */
+function usageLogPath(value: string | undefined, home: string | undefined): string | undefined {
+  if (value?.toLowerCase() === "off") return undefined;
+  if (value !== undefined) return value;
+  return home ? join(home, ".underling", "usage.jsonl") : undefined;
 }
 
 /** Per-call options a delegate request may carry. */
@@ -238,7 +256,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       throw new ConfigError(`invalid JSON in config file ${path}: ${(e as Error).message}`);
     }
   }
-  return resolveConfig({ file, env, configPath: path });
+  return resolveConfig({ file, env, configPath: path, home });
 }
 
 /** Config with the api key masked, for status output and logs. */
@@ -263,6 +281,8 @@ export function describeConfig(cfg: Config): Record<string, unknown> {
     tool_result_cap: cfg.toolResultCap,
     extra_body_keys: Object.keys(cfg.extraBody),
     log_file: cfg.logFile ?? "(stderr only)",
+    usage_log: cfg.usageLog ?? "(off)",
+    max_failures: cfg.maxFailures,
     config_file: cfg.configPath ?? "(none)",
   };
 }

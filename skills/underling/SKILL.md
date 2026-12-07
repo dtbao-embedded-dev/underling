@@ -37,7 +37,11 @@ files or separate working directories (for example separate git worktrees).
 
 ## After it returns
 
-Read the result. Check the changed files and run the verification yourself
-before telling the user the work is done. If `delegate` reports that the
+Read the result. Check the changed files (`git diff`) and run the verification
+yourself before telling the user the work is done. Then report the verdict with
+`outcome` (`task_key` from the result, the same `working_dir`, `pass` or `fail`).
+On `fail`, re-delegate a sharper, narrower task with the same `task_key`. Once a
+result says the task is escalated (after `max_failures` failures, 3 by default),
+stop delegating it and write the change yourself. If `delegate` reports that the
 endpoint is unreachable or no model is configured, tell the user (and suggest
 `/underling:status`) rather than retrying in a loop.

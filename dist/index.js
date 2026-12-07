@@ -36655,6 +36655,67 @@ var StdioServerTransport = class {
   }
 };
 
+// src/attempts.ts
+var AUTO_FAIL = /* @__PURE__ */ new Set(["max_iters", "timeout"]);
+function createAttempts(limit) {
+  const tasks = /* @__PURE__ */ new Map();
+  let counter = 0;
+  const id = (dir, key) => `${dir}\0${key}`;
+  const stateOf = (dir, key) => {
+    let s = tasks.get(id(dir, key));
+    if (!s) {
+      s = { attempts: 0, failures: 0, open: false, escalated: false, passed: false };
+      tasks.set(id(dir, key), s);
+    }
+    return s;
+  };
+  const fail = (s) => {
+    s.failures++;
+    if (s.escalated || s.failures < limit) return false;
+    s.escalated = true;
+    return true;
+  };
+  return {
+    start(dir, key) {
+      const s = stateOf(dir, key);
+      const escalated = s.open ? fail(s) : false;
+      s.attempts++;
+      s.open = true;
+      s.passed = false;
+      return { state: { ...s }, escalated };
+    },
+    end(dir, key, status) {
+      const s = stateOf(dir, key);
+      let escalated = false;
+      if (status === "error") {
+        s.attempts = Math.max(0, s.attempts - 1);
+        s.open = false;
+      } else if (AUTO_FAIL.has(status)) {
+        s.open = false;
+        escalated = fail(s);
+      }
+      return { state: { ...s }, escalated };
+    },
+    judge(dir, key, verdict) {
+      const s = stateOf(dir, key);
+      let escalated = false;
+      if (verdict === "pass") {
+        s.passed = true;
+        s.open = false;
+      } else if (s.open) {
+        s.open = false;
+        escalated = fail(s);
+      }
+      return { state: { ...s }, escalated };
+    },
+    get: (dir, key) => {
+      const s = tasks.get(id(dir, key));
+      return s ? { ...s } : void 0;
+    },
+    newKey: () => `t${++counter}-${Date.now().toString(36)}`
+  };
+}
+
 // src/config.ts
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -36680,6 +36741,8 @@ var DEFAULTS = {
   shellTimeoutSec: 120,
   toolResultCap: 12e3,
   logFile: void 0,
+  usageLog: void 0,
+  maxFailures: 3,
   profiles: {},
   profile: void 0,
   configPath: void 0
@@ -36703,6 +36766,8 @@ var SCALARS = {
   shell_timeout: ["shellTimeoutSec", posInt],
   tool_result_cap: ["toolResultCap", posInt],
   log_file: ["logFile", external_exports.string().min(1)],
+  usage_log: ["usageLog", external_exports.string().min(1)],
+  max_failures: ["maxFailures", posInt],
   profile: ["profile", external_exports.string().min(1)]
 };
 var PROFILE_KEYS = [
@@ -36724,7 +36789,8 @@ var NUMBER_KEYS = /* @__PURE__ */ new Set([
   "retries",
   "task_timeout",
   "shell_timeout",
-  "tool_result_cap"
+  "tool_result_cap",
+  "max_failures"
 ]);
 function check2(key, schema, value, where) {
   const r = schema.safeParse(value);
@@ -36795,7 +36861,13 @@ function layerFromFile(file2, where) {
 function resolveConfig(input2) {
   const fileLayer = input2.file ? layerFromFile(input2.file, input2.configPath ?? "config file") : {};
   const envLayer = layerFromEnv(input2.env);
-  return { ...DEFAULTS, ...fileLayer, ...envLayer, configPath: input2.configPath };
+  const cfg = { ...DEFAULTS, ...fileLayer, ...envLayer, configPath: input2.configPath };
+  return { ...cfg, usageLog: usageLogPath(cfg.usageLog, input2.home) };
+}
+function usageLogPath(value, home) {
+  if (value?.toLowerCase() === "off") return void 0;
+  if (value !== void 0) return value;
+  return home ? join(home, ".underling", "usage.jsonl") : void 0;
 }
 function applyCall(cfg, call) {
   const name = call.profile ?? cfg.profile;
@@ -36839,7 +36911,7 @@ function loadConfig(env = process.env, home = homedir()) {
       throw new ConfigError(`invalid JSON in config file ${path}: ${e.message}`);
     }
   }
-  return resolveConfig({ file: file2, env, configPath: path });
+  return resolveConfig({ file: file2, env, configPath: path, home });
 }
 function describeConfig(cfg) {
   return {
@@ -36862,6 +36934,8 @@ function describeConfig(cfg) {
     tool_result_cap: cfg.toolResultCap,
     extra_body_keys: Object.keys(cfg.extraBody),
     log_file: cfg.logFile ?? "(stderr only)",
+    usage_log: cfg.usageLog ?? "(off)",
+    max_failures: cfg.maxFailures,
     config_file: cfg.configPath ?? "(none)"
   };
 }
@@ -37482,8 +37556,16 @@ function parseArgs(raw) {
     return "ERROR: tool arguments are not valid JSON; send a JSON object matching the tool's parameters";
   }
 }
+function addUsage(total, reported, promptEstimate, replyEstimate) {
+  const input2 = reported?.prompt_tokens;
+  const output2 = reported?.completion_tokens;
+  if (input2 === void 0 || output2 === void 0) total.estimated = true;
+  total.input += input2 ?? promptEstimate;
+  total.output += output2 ?? replyEstimate;
+}
 async function runDelegation(cfg, input2, deps = { chat }) {
-  const base = { iterations: 0, touched: [], changes: "", model: cfg.model };
+  const usage = { input: 0, output: 0, estimated: false };
+  const base = { iterations: 0, touched: [], changes: "", model: cfg.model, usage };
   if (!cfg.model) {
     return { ...base, status: "error", summary: "", error: "no model configured: set model in the plugin settings, UNDERLING_MODEL or ~/.underling/config.json" };
   }
@@ -37521,7 +37603,7 @@ ${input2.task}` }
   const done = async (status, summary, error62) => {
     clearTimeout(timer);
     const changes = input2.readOnly ? "" : await gitChangeReport(sandbox.root);
-    return { status, summary, iterations, touched: [...ctx.touched].sort(), changes, model: cfg.model, ...error62 ? { error: error62 } : {} };
+    return { status, summary, iterations, touched: [...ctx.touched].sort(), changes, model: cfg.model, usage, ...error62 ? { error: error62 } : {} };
   };
   try {
     while (iterations < cfg.maxIters) {
@@ -37546,6 +37628,7 @@ ${input2.task}` }
       const prompt = result.usage?.prompt_tokens;
       if (prompt) ratio = Math.min(4, Math.max(0.5, prompt / (estimateTokens(messages) + toolTokens)));
       const { message } = result;
+      addUsage(usage, result.usage, estimateTokens(messages) + toolTokens, estimateTokens([message]));
       messages.push(message);
       const calls = message.tool_calls ?? [];
       if (calls.length === 0) {
@@ -37572,6 +37655,96 @@ ${input2.task}` }
   }
 }
 
+// src/ledger.ts
+import { appendFileSync as appendFileSync2, existsSync as existsSync4, mkdirSync as mkdirSync3, readFileSync as readFileSync5 } from "node:fs";
+import { dirname as dirname4 } from "node:path";
+var briefTokens = (task) => Math.ceil(task.length / 4);
+function appendRecord(path, record2) {
+  if (!path) return;
+  try {
+    mkdirSync3(dirname4(path), { recursive: true });
+    appendFileSync2(path, JSON.stringify(record2) + "\n");
+  } catch (e) {
+    log("warn", `usage log ${path}: ${e.message}`);
+  }
+}
+function readRecords(path) {
+  if (!path || !existsSync4(path)) return [];
+  let text;
+  try {
+    text = readFileSync5(path, "utf8");
+  } catch (e) {
+    log("warn", `usage log ${path}: ${e.message}`);
+    return [];
+  }
+  const out = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const r = JSON.parse(line);
+      if (r && typeof r === "object" && typeof r.kind === "string" && typeof r.working_dir === "string") out.push(r);
+    } catch {
+    }
+  }
+  return out;
+}
+function summarize(records) {
+  const by = /* @__PURE__ */ new Map();
+  const of = (dir) => {
+    let w = by.get(dir);
+    if (!w) {
+      w = { working_dir: dir, delegations: 0, local_output_tokens: 0, brief_tokens: 0, net_saved_tokens: 0, escalated: [] };
+      by.set(dir, w);
+    }
+    return w;
+  };
+  for (const r of records) {
+    const w = of(r.working_dir);
+    if (r.kind === "delegation") {
+      w.delegations++;
+      w.local_output_tokens += r.local_output_tokens;
+      w.brief_tokens += r.brief_tokens;
+      w.net_saved_tokens = w.local_output_tokens - w.brief_tokens;
+    } else if (r.kind === "escalated" && !w.escalated.includes(r.task_key)) {
+      w.escalated.push(r.task_key);
+    }
+  }
+  return [...by.values()].sort((a, b) => b.delegations - a.delegations);
+}
+function formatSummary(path, records) {
+  if (!path) return "usage log: off";
+  const ws = summarize(records);
+  if (!ws.length) return `usage log: ${path} (empty)`;
+  const total = ws.reduce(
+    (t, w) => ({ d: t.d + w.delegations, o: t.o + w.local_output_tokens, b: t.b + w.brief_tokens, e: t.e + w.escalated.length }),
+    { d: 0, o: 0, b: 0, e: 0 }
+  );
+  const lines = [
+    `usage log: ${path}`,
+    `total: ${total.d} delegation(s), local output ${total.o} tokens, briefs ${total.b} tokens, net saved ~${total.o - total.b} tokens, ${total.e} escalated task(s)`
+  ];
+  for (const w of ws) {
+    lines.push(`  ${w.working_dir}: ${w.delegations} delegation(s), net saved ~${w.net_saved_tokens} tokens` + (w.escalated.length ? `, escalated: ${w.escalated.join(", ")}` : ""));
+  }
+  return lines.join("\n");
+}
+
+// src/escalation.ts
+function escalationNotice(key, limit) {
+  return `underling: task ${key} failed ${limit} time(s) on the local model and has been logged as escalated. Do not delegate it again: write this change yourself.`;
+}
+function recordEscalation(cfg, workingDir, key, state) {
+  appendRecord(cfg.usageLog, {
+    kind: "escalated",
+    ts: (/* @__PURE__ */ new Date()).toISOString(),
+    working_dir: workingDir,
+    task_key: key,
+    attempts: state.attempts,
+    failures: state.failures
+  });
+  log("warn", `task ${key} in ${workingDir} escalated after ${state.failures} failure(s)`);
+}
+
 // src/mcp/delegate.ts
 var delegateSchema = {
   task: external_exports.string().min(1).describe(
@@ -37580,13 +37753,16 @@ var delegateSchema = {
   working_dir: external_exports.string().optional().describe(
     "Absolute path of the directory the subagent works in; every file and shell operation is confined to it. Defaults to the server's current directory."
   ),
+  task_key: external_exports.string().min(1).max(80).optional().describe(
+    "Key of the task this call attempts. Omit on the first attempt to get a new key; pass the returned key again on a retry and to `outcome`, so failures are counted per task."
+  ),
   read_only: external_exports.boolean().optional().describe("true: inspect only \u2014 no writes, edits or shell."),
   profile: external_exports.string().optional().describe("Named profile from the underling config (model and sampling preset)."),
   model: external_exports.string().optional().describe("Override the model for this call."),
   temperature: external_exports.number().min(0).max(2).optional().describe("Sampling temperature for this call; 0 for deterministic output."),
   max_iters: external_exports.number().int().positive().max(200).optional().describe("Max model/tool round trips for this call.")
 };
-function formatResult(r, cfg) {
+function formatResult(r, cfg, task) {
   const head = r.status === "error" ? `underling: failed \u2014 ${r.error}` : `underling: ${r.status} after ${r.iterations} iteration(s) \u2014 ${r.model} @ ${cfg.baseUrl}`;
   const parts = [head];
   if (r.touched.length) parts.push(`files written: ${r.touched.join(", ")}`);
@@ -37594,14 +37770,25 @@ function formatResult(r, cfg) {
 ${r.changes}`);
   if (r.summary) parts.push(`summary:
 ${r.summary}`);
-  if (r.status !== "error") parts.push("Review the changes before relying on them: the subagent runs on a local model.");
+  if (r.status !== "error") {
+    const est = r.usage.estimated ? " (estimated)" : "";
+    parts.push(`local tokens: ${r.usage.output} out, ${r.usage.input} in${est}`);
+  }
+  if (task) {
+    parts.push(`task_key: ${task.key} \u2014 attempt ${task.state.attempts}, ${task.state.failures}/${task.limit} failure(s)`);
+    if (task.state.escalated) parts.push(escalationNotice(task.key, task.limit));
+    else if (r.status !== "error") parts.push(`Review the changes, then call outcome with task_key "${task.key}" and verdict pass or fail.`);
+  }
+  if (r.status !== "error" && !task?.state.escalated) {
+    parts.push("Review the changes before relying on them: the subagent runs on a local model.");
+  }
   return parts.join("\n\n");
 }
-function registerDelegate(server, cfg, gate, deps) {
+function registerDelegate(server, cfg, gate, attempts, deps) {
   server.registerTool(
     "delegate",
     {
-      description: "Hand a self-contained coding task to a local LLM subagent that reads, edits and runs commands inside working_dir, then returns a summary and the git changes. Use for mechanical or bulk work: searches, boilerplate, repetitive edits, test scaffolding. Several calls may run in parallel; give each its own working_dir or non-overlapping files.",
+      description: "Hand a self-contained coding task to a local LLM subagent that reads, edits and runs commands inside working_dir, then returns a summary and the git changes. Use for mechanical or bulk work: searches, boilerplate, repetitive edits, test scaffolding. Several calls may run in parallel; give each its own working_dir or non-overlapping files. Pass the returned task_key on a retry; after max_failures failed attempts the task is handed back to you.",
       inputSchema: delegateSchema
     },
     async (args) => {
@@ -37617,22 +37804,92 @@ function registerDelegate(server, cfg, gate, deps) {
         const msg = e instanceof ConfigError ? e.message : String(e);
         return { content: [{ type: "text", text: `underling: ${msg}` }], isError: true };
       }
-      const input2 = { task: args.task, workingDir: args.working_dir ?? process.cwd(), readOnly: args.read_only ?? false };
+      const workingDir = args.working_dir ?? process.cwd();
+      const key = args.task_key ?? attempts.newKey();
+      const before = attempts.get(workingDir, key);
+      if (before?.escalated) {
+        return { content: [{ type: "text", text: escalationNotice(key, cfg.maxFailures) }], isError: true };
+      }
+      const input2 = { task: args.task, workingDir, readOnly: args.read_only ?? false };
       const started = Date.now();
+      const begun = attempts.start(workingDir, key);
+      if (begun.escalated) recordEscalation(cfg, workingDir, key, begun.state);
+      if (begun.state.escalated) {
+        return { content: [{ type: "text", text: escalationNotice(key, cfg.maxFailures) }], isError: true };
+      }
       const result = await gate.run(() => runDelegation(callCfg, input2, deps));
-      log("info", `delegate ${result.status} in ${((Date.now() - started) / 1e3).toFixed(1)}s, ${result.iterations} iteration(s)`);
-      return { content: [{ type: "text", text: formatResult(result, callCfg) }], isError: result.status === "error" };
+      const ended = attempts.end(workingDir, key, result.status);
+      const durationS = (Date.now() - started) / 1e3;
+      appendRecord(cfg.usageLog, {
+        kind: "delegation",
+        ts: (/* @__PURE__ */ new Date()).toISOString(),
+        working_dir: workingDir,
+        task_key: key,
+        attempt: begun.state.attempts,
+        status: result.status,
+        iterations: result.iterations,
+        model: result.model,
+        local_output_tokens: result.usage.output,
+        local_input_tokens: result.usage.input,
+        usage_estimated: result.usage.estimated,
+        brief_tokens: briefTokens(args.task),
+        duration_s: Math.round(durationS * 10) / 10
+      });
+      if (ended.escalated) recordEscalation(cfg, workingDir, key, ended.state);
+      log("info", `delegate ${result.status} in ${durationS.toFixed(1)}s, ${result.iterations} iteration(s), task ${key}`);
+      const task = { key, state: ended.state, limit: cfg.maxFailures, escalated: ended.escalated };
+      return { content: [{ type: "text", text: formatResult(result, callCfg, task) }], isError: result.status === "error" };
+    }
+  );
+}
+
+// src/mcp/outcome.ts
+var outcomeSchema = {
+  task_key: external_exports.string().min(1).max(80).describe("The task_key a delegate result returned."),
+  working_dir: external_exports.string().optional().describe("The working_dir of that delegation. Defaults to the server's current directory."),
+  verdict: external_exports.enum(["pass", "fail"]).describe("pass: the change is correct and verified. fail: it is wrong or incomplete."),
+  note: external_exports.string().max(500).optional().describe("One line on what was wrong, for the log.")
+};
+function registerOutcome(server, cfg, attempts) {
+  server.registerTool(
+    "outcome",
+    {
+      description: "Report your review of a delegated task: pass when its change is correct and verified, fail when it is not. Failures are counted per task_key; after max_failures the task is logged as escalated and you should write it yourself.",
+      inputSchema: outcomeSchema
+    },
+    async (args) => {
+      const workingDir = args.working_dir ?? process.cwd();
+      if (!attempts.get(workingDir, args.task_key)) {
+        return {
+          content: [{ type: "text", text: `underling: no delegation with task_key ${args.task_key} in ${workingDir} since the server started` }],
+          isError: true
+        };
+      }
+      const change = attempts.judge(workingDir, args.task_key, args.verdict);
+      appendRecord(cfg.usageLog, {
+        kind: "outcome",
+        ts: (/* @__PURE__ */ new Date()).toISOString(),
+        working_dir: workingDir,
+        task_key: args.task_key,
+        verdict: args.verdict,
+        failures: change.state.failures,
+        ...args.note ? { note: args.note } : {}
+      });
+      if (change.escalated) recordEscalation(cfg, workingDir, args.task_key, change.state);
+      const s = change.state;
+      const text = s.escalated ? escalationNotice(args.task_key, cfg.maxFailures) : args.verdict === "pass" ? `underling: task ${args.task_key} passed after ${s.attempts} attempt(s).` : `underling: task ${args.task_key} \u2014 ${s.failures}/${cfg.maxFailures} failure(s). Re-delegate with a sharper, narrower task and the same task_key.`;
+      return { content: [{ type: "text", text }] };
     }
   );
 }
 
 // src/version.ts
-import { readFileSync as readFileSync5 } from "node:fs";
+import { readFileSync as readFileSync6 } from "node:fs";
 var cached2;
 function packageVersion() {
   if (cached2 === void 0) {
     try {
-      const pkg = JSON.parse(readFileSync5(new URL("../package.json", import.meta.url), "utf8"));
+      const pkg = JSON.parse(readFileSync6(new URL("../package.json", import.meta.url), "utf8"));
       cached2 = pkg.version ?? "unknown";
     } catch {
       cached2 = "unknown";
@@ -37659,6 +37916,7 @@ async function statusReport(cfg, gate) {
     `endpoint: ${cfg.baseUrl} \u2014 ${health}`,
     `context window: ${window.tokens} tokens (${window.source})`,
     `delegations: ${load.running} running, ${load.queued} queued, limit ${load.limit}`,
+    formatSummary(cfg.usageLog, readRecords(cfg.usageLog)),
     `config:
 ${JSON.stringify(describeConfig(cfg), null, 2)}`
   ].join("\n");
@@ -37666,7 +37924,7 @@ ${JSON.stringify(describeConfig(cfg), null, 2)}`
 function registerStatus(server, cfg, gate) {
   server.registerTool(
     "status",
-    { description: "Show underling's configuration, whether the local model endpoint is reachable, and how many delegations are running or queued." },
+    { description: "Show underling's configuration, whether the local model endpoint is reachable, how many delegations are running or queued, and the usage log: tokens moved onto the local model and escalated tasks per working directory." },
     async () => ({ content: [{ type: "text", text: await statusReport(cfg, gate) }] })
   );
 }
@@ -37688,7 +37946,9 @@ async function main() {
   setLogFile(cfg.logFile);
   const gate = createGate(cfg.maxParallel);
   const server = new McpServer({ name: "underling", version: packageVersion() });
-  registerDelegate(server, cfg, gate);
+  const attempts = createAttempts(cfg.maxFailures);
+  registerDelegate(server, cfg, gate, attempts);
+  registerOutcome(server, cfg, attempts);
   registerStatus(server, cfg, gate);
   await server.connect(new StdioServerTransport());
   log("info", `underling ${packageVersion()} ready \u2014 ${cfg.baseUrl}, model ${cfg.model ?? "(not set)"}, max_parallel ${cfg.maxParallel}`);

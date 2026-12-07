@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -61,9 +61,9 @@ afterAll(async () => {
 });
 
 describe("MCP server over stdio", () => {
-  it("lists exactly delegate and status", async () => {
+  it("lists exactly delegate, outcome and status", async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["delegate", "status"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["delegate", "outcome", "status"]);
   });
 
   it("reports status with the key masked and the server's context length", async () => {
@@ -79,6 +79,40 @@ describe("MCP server over stdio", () => {
     const r = await client.callTool({ name: "delegate", arguments: { task: "look", working_dir: dir, read_only: true } });
     expect(r.isError).toBeFalsy();
     expect(text(r)).toContain("looked around");
+  });
+
+  it("logs usage, counts failed reviews per task and escalates after three", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "underling-mcp-")));
+    const first = text(await client.callTool({ name: "delegate", arguments: { task: "look", working_dir: dir, read_only: true } }));
+    expect(first).toMatch(/local tokens: \d+ out/);
+    const key = /task_key: (\S+)/.exec(first)![1]!;
+
+    for (let i = 1; i <= 3; i++) {
+      if (i > 1) {
+        const retry = await client.callTool({ name: "delegate", arguments: { task: "look again", working_dir: dir, read_only: true, task_key: key } });
+        expect(text(retry)).toContain(`attempt ${i}`);
+      }
+      const verdict = text(await client.callTool({ name: "outcome", arguments: { task_key: key, working_dir: dir, verdict: "fail", note: "wrong" } }));
+      expect(verdict).toContain(i < 3 ? `${i}/3 failure(s)` : "write this change yourself");
+    }
+
+    const refused = await client.callTool({ name: "delegate", arguments: { task: "once more", working_dir: dir, task_key: key } });
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain("escalated");
+
+    const lines = readFileSync(join(home, ".underling", "usage.jsonl"), "utf8").trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    const mine = lines.filter((r) => r.task_key === key);
+    expect(mine.filter((r) => r.kind === "delegation")).toHaveLength(3);
+    expect(mine.filter((r) => r.kind === "outcome")).toHaveLength(3);
+    expect(mine.filter((r) => r.kind === "escalated")).toEqual([expect.objectContaining({ working_dir: dir, failures: 3 })]);
+
+    const status = text(await client.callTool({ name: "status", arguments: {} }));
+    expect(status).toContain(`escalated: ${key}`);
+  });
+
+  it("refuses an outcome for an unknown task", async () => {
+    const r = await client.callTool({ name: "outcome", arguments: { task_key: "nope", working_dir: home, verdict: "pass" } });
+    expect(r.isError).toBe(true);
   });
 
   it("returns an error result for a bad working_dir", async () => {

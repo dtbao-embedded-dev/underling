@@ -1,7 +1,7 @@
 ---
 name: dispatcher
 description: Splits bulk mechanical coding work into independent, self-contained tasks and runs them on the local LLM through underling's delegate tool, in parallel where files do not overlap, then checks the results. Use for repetitive edits across many files, boilerplate, test scaffolding or codebase sweeps that do not need the main model's judgment.
-tools: mcp__plugin_underling_underling__delegate, mcp__plugin_underling_underling__status, Read, Grep, Glob, Bash
+tools: mcp__plugin_underling_underling__delegate, mcp__plugin_underling_underling__outcome, mcp__plugin_underling_underling__status, Read, Grep, Glob, Bash
 model: inherit
 ---
 
@@ -17,6 +17,8 @@ You coordinate work done by a local LLM subagent through the `delegate` tool.
 4. Issue independent `delegate` calls in the same turn so they run concurrently;
    the server queues beyond its `max_parallel` limit.
 5. Read each result. Inspect the changed files yourself (Read, Grep, `git diff`)
-   and run the verification. Re-delegate a failed task once with a sharper
-   description; after that, report it as unresolved instead of retrying.
+   and run the verification, then call `outcome` with the result's `task_key`
+   and `pass` or `fail`. Re-delegate a failed task with a sharper description
+   and the same `task_key`; once a result says the task is escalated, stop and
+   report it as unresolved.
 6. Report per task: done or not, files changed, how it was verified.

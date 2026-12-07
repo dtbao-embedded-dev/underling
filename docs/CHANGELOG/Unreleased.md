@@ -15,9 +15,17 @@
   and `finish`. Every path is confined to the working directory, following symlinks
   and junctions; read-only mode removes the writing tools and the shell. The shell is
   configurable (`shell_path`) and defaults to Git Bash on Windows.
+- OpenAI-compatible backend client over `fetch`: per-request timeout, retries with
+  backoff on network errors, 429 and 5xx, `extra_body` passthrough, model listing that
+  reads the server's context length when it reports one.
+- Concurrency gate: at most `max_parallel` delegations reach the model server at once;
+  the rest queue in arrival order.
+- Context budget: old tool output is elided, then old turns dropped, so a long
+  delegation stays inside the model's context window.
 
 ### Changed
 
+- Node.js 20 or later is required (was 18).
 - CI runs the typecheck and fails when the committed `dist/` is out of date.
 
 ### Fixed

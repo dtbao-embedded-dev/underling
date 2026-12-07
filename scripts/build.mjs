@@ -11,7 +11,7 @@ await build({
   bundle: true,
   platform: "node",
   format: "esm",
-  target: "node18",
+  target: "node20",
   legalComments: "none",
   logLevel: "warning",
   define: { __UNDERLING_VERSION__: JSON.stringify(pkg.version) },

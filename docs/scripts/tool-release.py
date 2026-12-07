@@ -38,7 +38,7 @@ import sys
 import tempfile
 
 # --- edit when a version file moves -----------------------------------------
-VERSION_FILES = ["package.json"]
+VERSION_FILES = ["package.json", ".claude-plugin/plugin.json"]
 MAIN = "main"
 DEV = "developing"
 CHANGELOG_DIR = "docs/CHANGELOG"

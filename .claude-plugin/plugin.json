@@ -1,0 +1,36 @@
+{
+  "name": "underling",
+  "version": "0.0.1",
+  "description": "Delegate self-contained coding tasks to a local LLM subagent over any OpenAI-compatible endpoint.",
+  "author": { "name": "dtbao" },
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "keywords": ["mcp", "local-llm", "subagent", "delegate", "openai-compatible"],
+  "userConfig": {
+    "base_url": {
+      "type": "string",
+      "title": "Endpoint URL",
+      "description": "OpenAI-compatible base URL ending in /v1, e.g. http://localhost:11434/v1. Leave blank to use ~/.underling/config.json."
+    },
+    "model": {
+      "type": "string",
+      "title": "Model",
+      "description": "Model name served by the endpoint. Leave blank to use ~/.underling/config.json."
+    },
+    "api_key": {
+      "type": "string",
+      "title": "API key",
+      "description": "Bearer key, only if the endpoint requires one.",
+      "sensitive": true
+    },
+    "context_tokens": {
+      "type": "number",
+      "title": "Context window (tokens)",
+      "description": "The model's context size. Leave blank to read it from the server, else 32768."
+    },
+    "max_parallel": {
+      "type": "number",
+      "title": "Max parallel delegations",
+      "description": "How many delegations reach the model server at once; match the server's parallel slots. Blank means 4."
+    }
+  }
+}

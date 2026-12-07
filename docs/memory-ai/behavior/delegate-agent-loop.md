@@ -1,37 +1,48 @@
 ---
-title: Delegate agent loop (planned)
+title: Delegate agent loop
 category: behavior
-purpose: Planned behaviour and safety constraints of the delegate tool's agent loop.
-status: draft
+purpose: What one delegate call does, how it ends, and the sandbox and context rules it enforces.
+status: active
 updated: 2026-12-07
-source: conversation
-confidence: inferred
-keywords: delegate, agent loop, working_dir, read_only, finish, semaphore, sandbox, realpath
+source: src/agent.ts, src/mcp/delegate.ts, src/mcp/status.ts, src/context.ts, src/context-window.ts, src/gate.ts, src/llm.ts, src/sandbox.ts, src/shell.ts, src/tools/index.ts, src/tools/types.ts, src/tools/read-file.ts, src/tools/list-dir.ts, src/tools/grep.ts, src/tools/write-file.ts, src/tools/edit-file.ts, src/tools/shell.ts, src/tools/finish.ts, src/log.ts, src/git-report.ts, test/agent.test.ts, test/mcp.test.ts, test/tools.test.ts, test/sandbox.test.ts, test/context.test.ts, test/gate.test.ts, test/llm.test.ts
+confidence: confirmed
+verified_at: 2026-12-07
+keywords: runDelegation, delegate, status, finish, answered, max_iters, task_timeout, trimToBudget, createGate, openSandbox, resolveShell, gitChangeReport
 order: 1
 ---
 
-# Delegate agent loop (planned)
+# Delegate agent loop
 
-> `delegate(task, working_dir, read_only, ...)` runs a tool-calling loop on the local model until it calls `finish` or hits a limit, and returns a summary plus a change report.
+> `delegate` waits for a gate slot, then runs `runDelegation`: a tool-calling loop on the local model that returns status, summary, files written and `git diff --stat`.
 
 ## Flow
 
-1. Acquire a slot from the concurrency gate (`max_parallel`).
-2. Send system prompt + task with the inner tools: read_file, list_dir, grep,
-   write_file, edit_file, shell, finish (writes and shell removed when read_only).
-3. Execute each tool call inside `working_dir`; feed capped results back.
-4. Stop on `finish`, on a reply with no tool call, at `max_iters` or `task_timeout`.
-5. Return the summary, files touched and a read-only git change report.
+1. `applyCall` resolves profile and overrides; a ConfigError returns `isError`.
+2. `gate.run` (FIFO, `max_parallel` permits) bounds concurrent delegations.
+3. Refuse with status `error` if no model or `working_dir` is not a directory.
+4. Tools: read_file, list_dir, grep, finish; plus write_file, edit_file, shell unless
+   read-only (shell only if one resolves: `shell_path`, Git Bash on Windows, bash/sh).
+5. Each iteration: trim history to budget, POST chat completion (timeout, retries on
+   network/429/5xx), append the assistant message (content + tool_calls only — no
+   provider reasoning), run each call, append tool results.
+6. End states: `finished` (finish called), `answered` (two replies without tools —
+   one nudge in between), `max_iters`, `timeout` (task_timeout aborts the request),
+   `error` (backend failure; MCP result `isError`).
 
-## Constraints found during design
+## Rules
 
-- Context: trim or summarise history to `context_tokens`; without it a small
-  local context overflows after a few iterations.
-- Windows: a `bash -c` shell needs Git Bash; make the shell configurable.
-- Sandbox: lexical path checks are escaped by symlinks; resolve real paths. The
-  shell tool is gated, not jailed.
-- A backend connection error must be reported to the caller, not retried silently forever.
+- Sandbox: lexical check, then realpath of the deepest existing ancestor must be
+  inside the real root; symlinks/junctions out are refused (case-insensitive on Windows/macOS).
+- edit_file needs exactly one match; replacement is literal.
+- Tool output capped at `tool_result_cap`; malformed tool arguments return an error to the model.
+- Context budget = window − max_tokens − tool schema estimate. Old tool output is
+  elided first, then whole old turns dropped; system, task and latest turn kept. The
+  estimate (chars/4) is calibrated by the server's `usage.prompt_tokens`.
+- Shell runs async with a tree-killing timeout.
+- stdout carries only JSON-RPC; logs go to stderr and optional `log_file`.
 
-## See also
+## Live evidence (2026-12-07)
 
-- [Configuration](../interface/configuration.md)
+Against the user's vLLM server: direct MCP run finished a two-file task in 7
+iterations / 23 s with server-detected 262144-token window; a headless Claude Code
+run with `--plugin-dir` delegated and verified a file in 6 iterations.

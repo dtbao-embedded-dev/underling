@@ -1,43 +1,52 @@
 ---
-title: Configuration (planned)
+title: Configuration
 category: interface
-purpose: Planned configuration keys for the local-LLM backend, limits and concurrency.
-status: draft
+purpose: Configuration keys, their sources and precedence, and validation behaviour.
+status: active
 updated: 2026-12-07
-source: conversation
-confidence: inferred
-keywords: UNDERLING_BASE_URL, UNDERLING_MODEL, context_tokens, max_parallel, profiles, extra_body, shell_path
+source: src/config.ts, test/config.test.ts, .claude-plugin/plugin.json, .mcp.json
+confidence: confirmed
+verified_at: 2026-12-07
+keywords: UNDERLING_CONFIG, UNDERLING_BASE_URL, UNDERLING_MODEL, context_tokens, max_parallel, profiles, extra_body, shell_path, applyCall, resolveConfig, loadConfig
 order: 1
 ---
 
-# Configuration (planned)
+# Configuration
 
-> Requested by the user: url, model, context, max parallel; the rest were proposed in the init session and are not yet confirmed.
+> Layers, lowest to highest: `DEFAULTS` → JSON config file → `UNDERLING_*` env (plugin settings land here) → selected profile → per-call arguments.
 
-Sources: environment variables prefixed `UNDERLING_`, plus a config file
-(format not decided). Precedence not decided.
+## Sources
 
-| Key | Meaning | Origin |
-|-----|---------|--------|
-| base_url | OpenAI-compatible endpoint (`/v1`) | user |
-| model | Model name / routing key on that endpoint | user |
-| context_tokens | Client-side budget for trimming history (see note) | user |
-| max_parallel | Concurrent delegations in flight; tune to the server's parallel slots | user |
-| api_key | Sent as bearer; local servers ignore it | proposed |
-| profiles | Named presets (e.g. fast, coder) selecting model/params | proposed |
-| max_output_tokens, temperature | Sampling limits | proposed |
-| max_iters | Model-tool round trips per delegation | proposed |
-| request_timeout, retries | Per HTTP call, with backoff | proposed |
-| task_timeout | Wall-clock cap on one delegation | proposed |
-| allow_shell, shell_path, shell_timeout | Shell tool gate; configurable shell for Windows | proposed |
-| tool_result_cap | Max chars of a tool result fed back | proposed |
-| extra_body | JSON merged into each request for server-specific fields | proposed |
-| log_file | Where diagnostics go (stdout is the MCP channel) | proposed |
-| health check | Probe the endpoint at startup | proposed |
+- File: path in `UNDERLING_CONFIG`, else `~/.underling/config.json` if it exists.
+  snake_case keys; unknown keys are rejected. `profiles` maps names to presets of
+  base_url, api_key, model, context_tokens, max_output_tokens, temperature, extra_body.
+- Env: `UNDERLING_<KEY>`; numbers and booleans parsed, `UNDERLING_EXTRA_BODY` is JSON.
+  Empty values and unsubstituted `${user_config.x}` placeholders count as unset.
+- Profile: `applyCall` applies the call's `profile`, else the `profile` key / `UNDERLING_PROFILE`;
+  unknown names are an error listing the known ones.
+- Call: `model`, `temperature`, `max_iters` from the delegate arguments.
 
-Note: an OpenAI-compatible API cannot set the server's context size; that is
-server-side. `context_tokens` only tells the client how much history to keep.
+## Keys and defaults
 
-## See also
+| Key | Default |
+|-----|---------|
+| base_url | http://localhost:11434/v1 |
+| model | none — delegate errors until set |
+| api_key | none |
+| context_tokens | none → server `/models` `max_model_len`/`context_length` → 32768 |
+| max_output_tokens | 4096 (capped at half the window) |
+| temperature | 0.2 |
+| max_parallel | 4 |
+| max_iters | 30 |
+| request_timeout / retries | 300 s / 2 |
+| task_timeout | 1800 s |
+| allow_shell / shell_path / shell_timeout | true / auto / 120 s |
+| tool_result_cap | 12000 chars |
+| extra_body | {} |
+| log_file | none (stderr always) |
 
-- [Delegate loop](../behavior/delegate-agent-loop.md)
+Validation errors are `ConfigError` naming the snake_case key and the source
+("environment", the file path, or "profiles.<name>").
+
+The user's real backend values live only in `~/.underling/config.json` on their
+machine, never in this public repository.

@@ -3,16 +3,36 @@
 ![Version](https://img.shields.io/badge/version-v0.0.1-blue)
 ![License](https://img.shields.io/badge/license-PolyForm--Noncommercial--1.0.0-green)
 ![MCP](https://img.shields.io/badge/MCP-server-8A2BE2)
-![Node](https://img.shields.io/badge/Node-22%2B-339933)
+![Node](https://img.shields.io/badge/Node-20%2B-339933)
 
 Claude Code plugin that delegates self-contained coding tasks to a local LLM subagent over an OpenAI-compatible endpoint via MCP.
 
 ## Background
 
-<!-- Why this exists: the problem, who it is for, and what makes it different from
-the obvious alternatives. Two or three short paragraphs. -->
+Claude Code is the right tool for judgment; it is an expensive one for grunt work.
+underling lets it hand a self-contained task — a codebase sweep, boilerplate, a
+repetitive edit across files, test scaffolding — to a model running on your own
+hardware. The primary session keeps its own model and login; underling is just an
+MCP tool it can call.
 
-underling is a MCP server by dtbao.
+Each `delegate` call runs a tool-calling agent loop on the local model. The
+subagent can read, list, grep, write and edit files and run shell commands, all
+confined to one working directory, until it calls `finish`. Claude gets back a
+summary, the files written and `git diff --stat`, and should review them: the
+subagent is a fast junior, not a trusted senior.
+
+Any server that speaks the OpenAI `/v1/chat/completions` protocol with tool calling
+works: vLLM, llama.cpp `llama-server`, Ollama, LM Studio, a LiteLLM gateway.
+
+```text
+Claude Code ── delegate(task, working_dir) ──► underling MCP server
+                                                 │ concurrency gate (max_parallel)
+                                                 ▼
+                                   agent loop on the local model
+                     read_file · list_dir · grep · write_file · edit_file · shell · finish
+                                                 │
+                     ◄── summary + files written + git diff --stat
+```
 
 ## Install
 
@@ -20,48 +40,161 @@ underling is a MCP server by dtbao.
 
 | Tool | Version | Notes |
 |------|---------|-------|
-| Node.js | 22+ |  |
+| Claude Code | 2.1.275+ | For the one-step install line; older versions use the two-step form |
+| Node.js | 20+ | Runs the bundled server `dist/index.js` |
+| A local model server | — | OpenAI-compatible, with tool calling enabled (vLLM needs `--enable-auto-tool-choice` and a `--tool-call-parser`) |
+| Git Bash | — | Windows only, for the subagent's `shell` tool; or set `shell_path` |
 
-### From source
+### As a Claude Code plugin
+
+```text
+/plugin install underling --marketplace dtbao-embedded-dev/underling
+```
+
+or, in two steps:
+
+```text
+/plugin marketplace add dtbao-embedded-dev/underling
+/plugin install underling@underling
+```
+
+Claude Code asks for the endpoint URL, model, API key, context window and parallel
+width. Any field left blank falls back to `~/.underling/config.json`, then to the
+built-in default. Run `/underling:status` to check the connection.
+
+The plugin adds:
+
+| Part | Name | What it does |
+|------|------|--------------|
+| MCP tools | `delegate`, `status` | Run a delegation; show configuration and endpoint health |
+| Skill | `underling` | Tells Claude when to delegate and how to write a self-contained task |
+| Commands | `/underling:delegate <task>`, `/underling:status` | Delegate on demand; check the setup |
+| Agent | `dispatcher` | Splits bulk work into parallel delegations and checks the results |
+| Hook | `UserPromptSubmit` | Adds a one-line reminder only when a prompt asks for the local model or describes bulk mechanical work |
+
+### As a plain MCP server
 
 ```bash
-git clone <repository-url>
-cd underling
-npm install
+git clone https://github.com/dtbao-embedded-dev/underling.git
+claude mcp add underling -e UNDERLING_BASE_URL=http://localhost:8000/v1 \
+  -e UNDERLING_MODEL=<model> -- node /absolute/path/to/underling/dist/index.js
 ```
 
 ## Usage
 
-```bash
-npm run build
-```
+Ask in plain language — "delegate adding a license header to every file in src to
+the local model" — or call the command directly:
 
 ```text
-Register the built server with an MCP client; it speaks stdio.
+/underling:delegate add an exported subtract(a, b) next to add() in src/calc.ts and a test; run npm test
 ```
+
+The `delegate` tool's arguments:
+
+| Argument | Required | Meaning |
+|----------|----------|---------|
+| `task` | yes | One complete instruction with acceptance criteria; the subagent cannot see the conversation |
+| `working_dir` | no | Absolute path; every file and shell operation is confined to it. Default: the server's working directory |
+| `read_only` | no | `true` removes write, edit and shell |
+| `profile` | no | A named profile from the config file |
+| `model`, `temperature`, `max_iters` | no | Overrides for this call |
+
+A delegation ends when the model calls `finish` (`finished`), answers twice
+without calling a tool (`answered`), reaches `max_iters`, or exceeds
+`task_timeout`. A backend failure returns an error result instead.
+
+## Configuration
+
+Precedence, lowest to highest: built-in default → config file → `UNDERLING_*`
+environment (which is where the plugin settings land) → selected profile →
+per-call arguments.
+
+The config file is the JSON file named by `UNDERLING_CONFIG`, else
+`~/.underling/config.json`:
+
+```json
+{
+  "base_url": "http://localhost:8000/v1",
+  "model": "my-coder-model",
+  "max_parallel": 8,
+  "profiles": {
+    "fast": { "model": "my-small-model", "temperature": 0.4 }
+  }
+}
+```
+
+| Key (file) | Environment | Default | Meaning |
+|------------|-------------|---------|---------|
+| `base_url` | `UNDERLING_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible endpoint |
+| `model` | `UNDERLING_MODEL` | — (required) | Model name on that endpoint |
+| `api_key` | `UNDERLING_API_KEY` | — | Bearer key, if the server needs one |
+| `context_tokens` | `UNDERLING_CONTEXT_TOKENS` | from server, else 32768 | Context window the conversation must fit |
+| `max_output_tokens` | `UNDERLING_MAX_OUTPUT_TOKENS` | 4096 | `max_tokens` per model call |
+| `temperature` | `UNDERLING_TEMPERATURE` | 0.2 | Sampling temperature |
+| `max_parallel` | `UNDERLING_MAX_PARALLEL` | 4 | Delegations sent to the server at once; the rest queue |
+| `max_iters` | `UNDERLING_MAX_ITERS` | 30 | Model/tool round trips per delegation |
+| `request_timeout` | `UNDERLING_REQUEST_TIMEOUT` | 300 | Seconds per model call |
+| `retries` | `UNDERLING_RETRIES` | 2 | Retries on network errors, 429 and 5xx |
+| `task_timeout` | `UNDERLING_TASK_TIMEOUT` | 1800 | Seconds per delegation |
+| `allow_shell` | `UNDERLING_ALLOW_SHELL` | `true` | `false` removes the `shell` tool |
+| `shell_path` | `UNDERLING_SHELL_PATH` | Git Bash on Windows, else bash | Shell for the `shell` tool (`cmd` and PowerShell also work) |
+| `shell_timeout` | `UNDERLING_SHELL_TIMEOUT` | 120 | Seconds per shell command |
+| `tool_result_cap` | `UNDERLING_TOOL_RESULT_CAP` | 12000 | Characters of a tool result fed back to the model |
+| `extra_body` | `UNDERLING_EXTRA_BODY` (JSON) | `{}` | Fields merged into every request, e.g. `{"top_k": 20}` |
+| `log_file` | `UNDERLING_LOG_FILE` | — | Also append diagnostics here (they always go to stderr) |
+| `profile` | `UNDERLING_PROFILE` | — | Profile applied when a call names none |
+| `profiles` | — | `{}` | Named presets of `base_url`, `model`, `api_key`, `context_tokens`, `max_output_tokens`, `temperature`, `extra_body` |
+
+**Context window.** The window is a server setting; the client cannot enlarge it.
+`context_tokens` tells underling how much history to keep: when a delegation grows
+past it, old tool output is elided first, then old turns are dropped. Left unset,
+underling reads the size from the server's `/models` listing when it reports one
+(vLLM does).
+
+**Parallelism.** Set `max_parallel` to what the server actually serves in parallel
+(vLLM batch size, Ollama `OLLAMA_NUM_PARALLEL`). One delegation is sequential;
+throughput comes from several delegations at once.
+
+## Safety
+
+- **Path confinement.** Paths resolve through symlinks and junctions; anything whose
+  real location is outside `working_dir` is refused.
+- **The shell is gated, not jailed.** Commands run with `working_dir` as the current
+  directory and a timeout, but can still reach the network or files the user can.
+  Use `read_only: true` or `allow_shell: false` for untrusted tasks.
+- **The change report is read-only.** underling never stages or commits.
 
 ## Build from source
 
 ```bash
-npm run build
-```
-
-Run the same checks CI runs before opening a pull request:
-
-```bash
+npm ci
+npm run typecheck
 npm test
+npm run build      # rewrites dist/index.js; commit it — the plugin runs the bundle
 ```
 
-The CI workflow is the authoritative build recipe.
+The CI workflow is the authoritative build recipe, and fails when the committed
+`dist/` does not match the sources.
 
 ## Project structure
 
 ```text
-src/           one module per tool: a handler plus its schema
-docs/          changelog, release script, memory bank
+.claude-plugin/   plugin and marketplace manifests
+.mcp.json         registers the bundled server with the plugin's settings
+skills/           underling (when to delegate), delegate and status commands
+agents/           dispatcher subagent
+hooks/            UserPromptSubmit reminder
+src/
+  index.ts        entry: config, tool registration, stdio
+  mcp/            one module per MCP tool
+  agent.ts        the delegation loop
+  tools/          one module per subagent tool
+  config.ts       layered configuration
+  llm.ts          OpenAI-compatible client
+  sandbox.ts      path confinement
+dist/index.js     committed bundle the plugin runs
+docs/             changelog, release script, memory bank
 ```
-
-Application code is organised as modules of functions — one concern per module, no god-classes.
 
 ## Contributing
 

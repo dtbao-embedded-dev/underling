@@ -179,8 +179,7 @@ The CI workflow is the authoritative build recipe, and fails when the committed
 ## Project structure
 
 ```text
-.claude-plugin/   plugin and marketplace manifests
-.mcp.json         registers the bundled server with the plugin's settings
+.claude-plugin/   plugin manifest (also registers the bundled MCP server) and marketplace
 skills/           underling (when to delegate), delegate and status commands
 agents/           dispatcher subagent
 hooks/            UserPromptSubmit reminder

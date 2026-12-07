@@ -32,7 +32,10 @@ describe("plugin manifests", () => {
   });
 
   it("registers the bundled server and passes every user setting through", () => {
-    const server = json(".mcp.json").mcpServers.underling;
+    // Declared inline: a root .mcp.json is also read as the project's own MCP config
+    // when Claude Code runs inside a clone, where ${CLAUDE_PLUGIN_ROOT} is not set.
+    expect(existsSync(".mcp.json")).toBe(false);
+    const server = json(".claude-plugin/plugin.json").mcpServers.underling;
     expect(server.command).toBe("node");
     expect(server.args).toEqual(["${CLAUDE_PLUGIN_ROOT}/dist/index.js"]);
     expect(existsSync("dist/index.js")).toBe(true);

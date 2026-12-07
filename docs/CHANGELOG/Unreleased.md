@@ -11,6 +11,10 @@
   profiles and per-call arguments. Invalid values are rejected with the key named.
 - TypeScript toolchain: `npm run typecheck`, `npm test` (vitest), `npm run build`
   (esbuild bundle `dist/index.js`, committed so a git-installed plugin needs no build).
+- Subagent tools: `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `shell`
+  and `finish`. Every path is confined to the working directory, following symlinks
+  and junctions; read-only mode removes the writing tools and the shell. The shell is
+  configurable (`shell_path`) and defaults to Git Bash on Windows.
 
 ### Changed
 

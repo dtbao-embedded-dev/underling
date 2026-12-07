@@ -22,7 +22,6 @@ updated: 2026-12-07
 ## Known issues
 
 - Claude did not invoke the `underling` skill on its own when asked to "offload to the local model"; it called `delegate` directly. Explicit `/underling:underling` works.
-- Generated CLAUDE.md code rule and "Do not" list still mention view/presenter layers this project does not have.
 - The shell tool is gated, not jailed.
 
 ## Verification

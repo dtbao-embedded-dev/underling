@@ -5,26 +5,28 @@ updated: 2026-12-07
 
 # Active Context
 
-> v0 done on `feat/delegate-mcp-server`; waiting for merge/push authorization.
+> v0.1.1 shipped; no work in progress.
 
 ## Current focus
 
-Merge to `developing`, push, protect `main`.
+None. Next candidates are in [progress](progress.md) under What's left.
 
 ## Recent changes
 
-- 2026-12-07: config, tools, LLM client/gate/context, agent loop + MCP tools, plugin packaging (6 commits on the feature branch).
+- 2026-12-07: v0.1.1 — MCP server declared inline in plugin.json (a root .mcp.json broke Claude Code sessions opened in a clone); subagent told to clean verification leftovers.
+- 2026-12-07: v0.1.0 — first release.
 
 ## Next steps
 
-1. Merge and push when the user authorizes; enable `main` branch protection.
-2. Release v0.1.0 with `python docs/scripts/tool-release.py v0.1.0`.
+1. Pick the next item from progress.md.
+2. Release with `python docs/scripts/tool-release.py vX.Y.Z`, then push main, developing and the tag.
 
 ## Active decisions
 
 - TypeScript ([ADR-0001](adr/adr-0001-typescript-over-rust.md)); noncommercial licence ([ADR-0002](adr/adr-0002-noncommercial-license.md)).
 - No copied source, no upstream attribution ([rule](rule/no-third-party-source.md)).
-- Native fetch instead of an OpenAI SDK; JSON config file; userConfig without defaults.
+- Never add a root `.mcp.json`; the server lives in plugin.json `mcpServers`.
+- The version is read from package.json at run time, so releases do not touch dist/.
 
 ## Latest checkpoint
 

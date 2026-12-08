@@ -1,6 +1,6 @@
 {
   "name": "subagent",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Delegate self-contained coding tasks to a local LLM subagent over any OpenAI-compatible endpoint.",
   "author": {
     "name": "dtbao"

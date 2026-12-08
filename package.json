@@ -1,6 +1,6 @@
 {
   "name": "underling",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Claude Code plugin that delegates self-contained coding tasks to a local LLM subagent over an OpenAI-compatible endpoint via MCP.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,

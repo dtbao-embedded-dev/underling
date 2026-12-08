@@ -10,8 +10,29 @@
   iteration, elapsed time, the tool call the subagent is running, files written and
   tokens produced (or "waiting for a model slot" while queued). Long delegations no
   longer look stuck. Sent only when the client passes a progress token.
+- `finish` takes an `answer` beside `summary`, and the result shows it under
+  `answer:`. The content a task asks for (a list, a table, findings) no longer has to
+  share a field with the note on what was done, which is where small models replaced
+  it with "I produced the table". A read-only task that finishes with an empty
+  answer is sent back once to fill it in.
+- Review before finishing: the subagent's first `finish` is sent back with the task,
+  the files it wrote and the `git diff --stat`, and it must call `finish` again,
+  fixing anything missing first. This catches "done" claims for work that was not
+  done, at the cost of one extra model round trip. `review_on_finish: false`
+  (`UNDERLING_REVIEW_ON_FINISH`) turns it off; it is skipped when no iteration is left.
 
 ### Changed
+
+- The installer asks for every configuration key, not only the endpoint, model, key,
+  context window and parallel width. Each question shows the value the plugin has
+  saved (read with `claude plugin configure --json`), else the config file's, else
+  the server default as `[default <value>]`; Enter keeps it and `-` clears a saved
+  value. Every key also has a flag (`--max-iters`, `--review-on-finish`, ...), and
+  `--help` lists them with their defaults. Before, a rerun offered only the config
+  file's values, so the plugin's own saved settings looked unset.
+- The plugin declares every configuration key in its settings (`/config` and
+  `claude plugin configure`) and passes each to the server as `UNDERLING_<KEY>`, so a
+  value set by the installer or in `/config` reaches the server.
 
 - **Breaking:** the plugin is renamed from `underling` to `subagent` and its MCP
   server from `underling` to `local`, so Claude Code shows the tools as
@@ -26,8 +47,8 @@
 ### Fixed
 
 - A question or analysis task no longer comes back as a note such as "the table is in my
-  final message": the subagent is told its `finish` summary is the only text the caller
-  receives and must hold the answer itself, and text the model writes beside its `finish`
-  call is now kept in front of the summary instead of being dropped.
+  final message": the subagent is told the caller receives only the `finish` arguments,
+  and text the model writes beside its `finish` call is now kept as the answer instead
+  of being dropped.
 
 ### Removed

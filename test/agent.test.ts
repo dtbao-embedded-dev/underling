@@ -57,6 +57,25 @@ describe("runDelegation", () => {
     expect(second.content).toContain("readme.txt");
   });
 
+  it("keeps text written beside the finish call", async () => {
+    const deps = scripted([reply("| a | b |", [call("1", "finish", { summary: "table above" })])]);
+    const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
+    expect(r.status).toBe("finished");
+    expect(r.summary).toBe("| a | b |\n\ntable above");
+  });
+
+  it("ignores blank text beside the finish call", async () => {
+    const deps = scripted([reply("  \n", [call("1", "finish", { summary: "ok" })])]);
+    const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
+    expect(r.summary).toBe("ok");
+  });
+
+  it("does not repeat text the summary already holds", async () => {
+    const deps = scripted([reply("the answer", [call("1", "finish", { summary: "Result: the answer" })])]);
+    const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
+    expect(r.summary).toBe("Result: the answer");
+  });
+
   it("reports progress before each model call and tool run", async () => {
     const deps = scripted([
       reply(null, [call("1", "read_file", { path: "readme.txt" })]),

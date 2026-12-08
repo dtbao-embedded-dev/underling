@@ -37181,20 +37181,23 @@ ${untracked.split("\n").map((f) => `  ${f}`).join("\n")}`);
 // src/progress.ts
 var PROGRESS_INTERVAL_MS = 3e4;
 var ARG_KEYS = ["path", "pattern", "command"];
-var ARG_MAX = 60;
+var MAX_ARG_CHARS = 60;
+function shorten(value) {
+  const oneLine = value.replace(/\s+/g, " ").trim();
+  return oneLine.length <= MAX_ARG_CHARS ? oneLine : `${oneLine.slice(0, MAX_ARG_CHARS)}\u2026`;
+}
 function describeCall(name, args) {
   for (const key of ARG_KEYS) {
-    const v = args[key];
-    if (typeof v !== "string" || !v.trim()) continue;
-    const flat = v.replace(/\s+/g, " ").trim();
-    return `${name} ${flat.length > ARG_MAX ? `${flat.slice(0, ARG_MAX)}\u2026` : flat}`;
+    const value = args[key];
+    if (typeof value === "string" && value.trim()) return `${name} ${shorten(value)}`;
   }
   return name;
 }
 function formatElapsed(seconds) {
-  const s = Math.max(0, Math.floor(seconds));
-  if (s < 60) return `${s}s`;
-  return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+  const total = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(total / 60);
+  if (minutes === 0) return `${total}s`;
+  return `${minutes}m${String(total % 60).padStart(2, "0")}s`;
 }
 function formatTokens(n) {
   return n < 1e3 ? String(n) : `${(n / 1e3).toFixed(1)}k`;
@@ -37386,10 +37389,10 @@ var editFileTool = {
 // src/tools/finish.ts
 var finishTool = {
   name: "finish",
-  description: "Call once the task is complete (or cannot be completed). Give a short summary of what you changed and how you verified it.",
+  description: "Call once the task is complete (or cannot be completed). The summary is the only text the caller receives: for a question or analysis task put the full answer in it; for a change say what changed and how it was verified.",
   parameters: {
     type: "object",
-    properties: { summary: { type: "string", description: "What was done, what was verified, what is left" } },
+    properties: { summary: { type: "string", description: "The full answer for a question or analysis task; for a change: what was done, what was verified, what is left" } },
     required: ["summary"]
   },
   mutates: false,
@@ -37582,9 +37585,12 @@ How to work:
 - Remove anything your verification created that the task did not ask for
   (caches such as __pycache__, build output, temporary files).
 - All paths are relative to the working directory; you cannot leave it.
-- When done, or when you cannot go further, call finish with a short summary:
-  what you changed, how you verified it, and anything left undone.`;
-var NUDGE = "Use a tool to continue the task, or call finish with a summary if it is done.";
+- When done, or when you cannot go further, call finish. Its summary is the only
+  text the caller receives. If the task asks for information (a list, a table,
+  findings, an answer), put that full content in the summary itself, never a note
+  that you produced it. For a change, say what you changed, how you verified it,
+  and anything left undone.`;
+var NUDGE = "Use a tool to continue the task, or call finish if it is done; its summary must hold the full answer the task asks for.";
 function parseArgs(raw) {
   try {
     const v = JSON.parse(raw || "{}");
@@ -37593,6 +37599,13 @@ function parseArgs(raw) {
   } catch {
     return "ERROR: tool arguments are not valid JSON; send a JSON object matching the tool's parameters";
   }
+}
+function finishSummary(content, summary) {
+  const text = content?.trim() ?? "";
+  if (!text || summary.includes(text)) return summary;
+  return summary ? `${text}
+
+${summary}` : text;
 }
 function addUsage(total, reported, promptEstimate, replyEstimate) {
   const input2 = reported?.prompt_tokens;
@@ -37684,7 +37697,7 @@ ${input2.task}` }
       for (const c of calls) {
         const args = parseArgs(c.function.arguments);
         if (c.function.name === "finish" && typeof args !== "string") {
-          return await done("finished", typeof args.summary === "string" ? args.summary : "");
+          return await done("finished", finishSummary(message.content, typeof args.summary === "string" ? args.summary : ""));
         }
         report(describeCall(c.function.name, typeof args === "string" ? {} : args));
         const output2 = typeof args === "string" ? args : await runTool(c.function.name, args, ctx, { readOnly: input2.readOnly });

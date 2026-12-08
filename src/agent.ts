@@ -50,10 +50,13 @@ How to work:
 - Remove anything your verification created that the task did not ask for
   (caches such as __pycache__, build output, temporary files).
 - All paths are relative to the working directory; you cannot leave it.
-- When done, or when you cannot go further, call finish with a short summary:
-  what you changed, how you verified it, and anything left undone.`;
+- When done, or when you cannot go further, call finish. Its summary is the only
+  text the caller receives. If the task asks for information (a list, a table,
+  findings, an answer), put that full content in the summary itself, never a note
+  that you produced it. For a change, say what you changed, how you verified it,
+  and anything left undone.`;
 
-const NUDGE = "Use a tool to continue the task, or call finish with a summary if it is done.";
+const NUDGE = "Use a tool to continue the task, or call finish if it is done; its summary must hold the full answer the task asks for.";
 
 function parseArgs(raw: string): Record<string, unknown> | string {
   try {
@@ -63,6 +66,13 @@ function parseArgs(raw: string): Record<string, unknown> | string {
   } catch {
     return "ERROR: tool arguments are not valid JSON; send a JSON object matching the tool's parameters";
   }
+}
+
+/** Text the model wrote beside its finish call is kept: it is often the answer itself. */
+function finishSummary(content: string | null | undefined, summary: string): string {
+  const text = content?.trim() ?? "";
+  if (!text || summary.includes(text)) return summary;
+  return summary ? `${text}\n\n${summary}` : text;
 }
 
 /** Add one model call to the running total, estimating whatever the server left out. */
@@ -169,7 +179,7 @@ export async function runDelegation(
       for (const c of calls) {
         const args = parseArgs(c.function.arguments);
         if (c.function.name === "finish" && typeof args !== "string") {
-          return await done("finished", typeof args.summary === "string" ? args.summary : "");
+          return await done("finished", finishSummary(message.content, typeof args.summary === "string" ? args.summary : ""));
         }
         report(describeCall(c.function.name, typeof args === "string" ? {} : args));
         const output = typeof args === "string" ? args : await runTool(c.function.name, args, ctx, { readOnly: input.readOnly });

@@ -50,5 +50,9 @@
   final message": the subagent is told the caller receives only the `finish` arguments,
   and text the model writes beside its `finish` call is now kept as the answer instead
   of being dropped.
+- The installer's closing hint no longer suggests `/reload-plugins` to load the new
+  version: that command keeps the running MCP server, so the old server code went on
+  answering. It now says to restart Claude Code or reconnect the server through `/mcp`,
+  and the README explains how to tell from `/subagent:status` which server is running.
 
 ### Removed

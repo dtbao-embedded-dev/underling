@@ -55,4 +55,13 @@
   answering. It now says to restart Claude Code or reconnect the server through `/mcp`,
   and the README explains how to tell from `/subagent:status` which server is running.
 
+- Rerunning the installer after pulling new code did not update the plugin: it ran
+  `claude plugin update`, which keeps the cached copy while the version is
+  unchanged, so Claude Code went on using the old manifest and server. The installer
+  now uninstalls an earlier install (`subagent@underling` or the pre-v0.4.0
+  `underling@underling`), deletes its cached copies under
+  `~/.claude/plugins/cache/underling/`, and installs fresh. The settings it had saved
+  are read first and saved again, since an uninstall drops them; the API key cannot
+  be read back and has to be entered again. `--uninstall` also deletes the cache.
+
 ### Removed

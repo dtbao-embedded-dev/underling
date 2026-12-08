@@ -10,7 +10,7 @@ import { Fatal, Refusal, UsageError } from "./install/errors.mjs";
 import { detectPlatform, MIN_NODE_MAJOR } from "./install/platform.mjs";
 import {
   claudeVersion, configurePlugin, ensureMarketplace, findInstalled, GITHUB_REPO,
-  installPlugin, localMarketplace, PLUGIN_ID, pluginDetails, uninstallPlugin,
+  installPlugin, LEGACY_PLUGIN_ID, localMarketplace, PLUGIN_ID, pluginDetails, removeLegacyPlugin, uninstallPlugin,
 } from "./install/plugin.mjs";
 import { openPrompter } from "./install/prompt.mjs";
 import { askSettings, fileDefaults, parseSetting, reportEndpoint, SETTINGS } from "./install/settings.mjs";
@@ -111,7 +111,7 @@ function detect(opts) {
   }
   if (machine.claude) {
     const p = machine.installed;
-    row(p ? "ok" : "--", "underling", p ? `installed ${p.version}, scope ${p.scope}${p.enabled === false ? ", disabled" : ""}` : "not installed");
+    row(p ? "ok" : "--", "subagent", p ? `installed ${p.version}, scope ${p.scope}${p.enabled === false ? ", disabled" : ""}` : "not installed");
   }
 
   if (!machine.nodeOk) throw new Fatal(`Node.js ${MIN_NODE_MAJOR}+ is required, found ${machine.node}`);
@@ -180,7 +180,7 @@ function printSummary(result, opts) {
     line("Rules", `${r.file} - ${r.status}${r.backup ? ` (backup: ${r.backup})` : ""}${r.reason ? `: ${r.reason}` : ""}`);
   }
   if (!opts.uninstall && result.plugin && !opts.dryRun) {
-    console.log("\nNext: restart Claude Code (or run /reload-plugins), then /underling:status");
+    console.log("\nNext: restart Claude Code (or run /reload-plugins), then /subagent:status");
   }
 }
 
@@ -190,6 +190,7 @@ async function install(opts, prompter, step) {
     step();
     const market = ensureMarketplace(marketplaceWanted(opts), opts.github || opts.local, opts.dryRun);
     console.log(`  marketplace "underling" ${market.action}: ${market.source}`);
+    if (removeLegacyPlugin(opts.dryRun) === "removed") console.log(`  legacy plugin ${LEGACY_PLUGIN_ID} removed`);
     const action = installPlugin(opts.scope, opts.dryRun);
     console.log(`  plugin ${PLUGIN_ID} ${action}`);
     result.plugin = { action, source: market.source };

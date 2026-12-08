@@ -191,9 +191,9 @@ describe("installer: full flow", () => {
     expect(r.stdout).toContain("Claude Code  2.1.339");
     const cmds = commands(t.readState());
     expect(cmds).toContain(`plugin marketplace add ${path.resolve(REPO)}`);
-    expect(cmds).toContain("plugin install underling@underling --scope user");
+    expect(cmds).toContain("plugin install subagent@underling --scope user");
     expect(r.stdout).toContain("[ok] underling installed");
-    expect(r.stdout).toContain("underling@underling 0.2.0, scope user - installed");
+    expect(r.stdout).toContain("subagent@underling 0.2.0, scope user - installed");
     expect(r.stdout).toMatch(/Provides +Skills \(3\) +underling, delegate, status/);
     expect(r.stdout).toContain("Agents (1)  dispatcher");
     expect(r.stdout).toContain("Always-on:");
@@ -203,15 +203,30 @@ describe("installer: full flow", () => {
   it("reuses an existing marketplace and updates an installed plugin", () => {
     const t = setup(undefined, SOURCE, {
       marketplaces: [{ name: "underling", source: "github", repo: "dtbao-embedded-dev/underling" }],
-      plugins: [{ id: "underling@underling", version: "0.1.0", scope: "user" }],
+      plugins: [{ id: "subagent@underling", version: "0.1.0", scope: "user" }],
     });
     const r = t.run("--yes", "--no-rules");
     expect(r.status).toBe(0);
     const cmds = commands(t.readState());
     expect(cmds).toContain("plugin marketplace update underling");
-    expect(cmds).toContain("plugin update underling@underling");
+    expect(cmds).toContain("plugin update subagent@underling");
     expect(cmds.some((c) => c.startsWith("plugin install"))).toBe(false);
     expect(r.stdout).toContain("GitHub dtbao-embedded-dev/underling");
+  });
+
+  it("removes the plugin installed under its pre-v0.4.0 id before installing the new one", () => {
+    const t = setup(undefined, SOURCE, {
+      marketplaces: [{ name: "underling", source: "github", repo: "dtbao-embedded-dev/underling" }],
+      plugins: [{ id: "underling@underling", version: "0.3.0", scope: "user" }],
+    });
+    const r = t.run("--yes", "--no-rules");
+    expect(r.status).toBe(0);
+    const cmds = commands(t.readState());
+    const removed = cmds.indexOf("plugin uninstall underling@underling");
+    expect(removed).toBeGreaterThan(-1);
+    expect(cmds.indexOf("plugin install subagent@underling --scope user")).toBeGreaterThan(removed);
+    expect(r.stdout).toContain("legacy plugin underling@underling removed");
+    expect(t.readState().plugins.map((p) => p.id)).toEqual(["subagent@underling"]);
   });
 
   it("refuses to switch an existing marketplace's source when one is asked for explicitly", () => {
@@ -228,7 +243,7 @@ describe("installer: full flow", () => {
     expect(t.run("--yes", "--github", "--scope", "project", "--no-rules").status).toBe(0);
     const cmds = commands(t.readState());
     expect(cmds).toContain("plugin marketplace add dtbao-embedded-dev/underling");
-    expect(cmds).toContain("plugin install underling@underling --scope project");
+    expect(cmds).toContain("plugin install subagent@underling --scope project");
   });
 
   it("saves setting flags in the plugin's own settings", () => {
@@ -282,7 +297,7 @@ describe("installer: full flow", () => {
     const t = setup();
     const r = t.run("--yes", "--dry-run", "--model", "m");
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain("dry run: claude plugin install underling@underling --scope user");
+    expect(r.stdout).toContain("dry run: claude plugin install subagent@underling --scope user");
     expect(r.stdout).toContain("dry run: nothing was changed");
     const cmds = commands(t.readState());
     expect(cmds.some((c) => /^plugin (install|configure|marketplace add)/.test(c))).toBe(false);

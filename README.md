@@ -101,19 +101,28 @@ in effect and the rules file.
 ### As a Claude Code plugin
 
 ```text
-/plugin install underling --marketplace dtbao-embedded-dev/underling
+/plugin install subagent --marketplace dtbao-embedded-dev/underling
 ```
 
 or, in two steps:
 
 ```text
 /plugin marketplace add dtbao-embedded-dev/underling
-/plugin install underling@underling
+/plugin install subagent@underling
 ```
 
 Claude Code asks for the endpoint URL, model, API key, context window and parallel
 width. Any field left blank falls back to `~/.underling/config.json`, then to the
-built-in default. Run `/underling:status` to check the connection.
+built-in default. Run `/subagent:status` to check the connection.
+
+> **Upgrading from v0.3.x or older.** The plugin was named `underling`, and
+> Claude Code showed its tools as "Plugin Underling Underling". It is now
+> `subagent` with the MCP server `local`, shown as "Plugin Subagent Local", so
+> tool ids are `mcp__plugin_subagent_local__*` and commands are `/subagent:*`.
+> The installer removes the old plugin for you; by hand, run
+> `claude plugin uninstall underling@underling`, then install `subagent@underling`
+> and enter its settings again. Update any permission allowlist or CLAUDE.md
+> rule that names the old tool ids.
 
 The plugin adds:
 
@@ -121,8 +130,9 @@ The plugin adds:
 |------|------|--------------|
 | MCP tools | `delegate`, `outcome`, `status` | Run a delegation; report its review; show configuration, endpoint health and the usage log |
 | Skill | `underling` | Tells Claude when to delegate and how to write a self-contained task |
-| Commands | `/underling:delegate <task>`, `/underling:status` | Delegate on demand; check the setup |
+| Commands | `/subagent:delegate <task>`, `/subagent:status` | Delegate on demand; check the setup |
 | Agent | `dispatcher` | Splits bulk work into parallel delegations and checks the results |
+| Progress | MCP `notifications/progress` | Every 30 s while a delegation runs: iteration, elapsed time, current tool call, files written, tokens |
 | Hook | `UserPromptSubmit` | Adds a one-line reminder only when a prompt asks for the local model or describes bulk mechanical work |
 
 ### As a plain MCP server
@@ -139,7 +149,7 @@ Ask in plain language — "delegate adding a license header to every file in src
 the local model" — or call the command directly:
 
 ```text
-/underling:delegate add an exported subtract(a, b) next to add() in src/calc.ts and a test; run npm test
+/subagent:delegate add an exported subtract(a, b) next to add() in src/calc.ts and a test; run npm test
 ```
 
 The `delegate` tool's arguments:

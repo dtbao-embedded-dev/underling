@@ -38,7 +38,10 @@ else if (cmd.startsWith("plugin marketplace add")) {
   state.marketplaces.push(fs.existsSync(src) ? { name: "underling", source: "directory", path: src } : { name: "underling", source: "github", repo: src });
 } else if (cmd.startsWith("plugin install")) state.plugins.push({ id: args[2], version: "0.2.0", scope: args[args.indexOf("--scope") + 1], enabled: true });
 else if (cmd.startsWith("plugin uninstall")) state.plugins = state.plugins.filter((p) => p.id !== args[2]);
-else if (cmd.startsWith("plugin configure")) state.config = { ...state.config, ...JSON.parse(input) };
+else if (cmd.startsWith("plugin configure") && args.includes("--json")) {
+  const config = state.config ?? {};
+  console.log(JSON.stringify({ schema: { api_key: { sensitive: true } }, inputs: config, configured: Object.keys(config) }));
+} else if (cmd.startsWith("plugin configure")) state.config = { ...state.config, ...JSON.parse(input) };
 else if (cmd.startsWith("plugin details")) {
   console.log("underling 0.2.0\n\nComponent inventory\n  Skills (3)  underling, delegate, status\n  Agents (1)  dispatcher\n  MCP servers (1)  underling\n\nProjected token cost\n  Always-on:   ~500 tok   added to every session");
 }
@@ -80,6 +83,17 @@ function setup(targetContent?: string, sourceContent: string = SOURCE, state: Pa
     ask: (input: string, ...args: string[]) => spawn(input, ["-i", ...args]),
     runEnv: (extra: Record<string, string>, ...args: string[]) => spawn(undefined, args, extra),
   };
+}
+
+// The installer asks the settings in plugin.json userConfig order; a test names
+// the answers it types and every other question gets Enter. An array answers the
+// same question again after a rejected value.
+const SETTING_KEYS = Object.keys(
+  JSON.parse(fs.readFileSync(path.join(REPO, ".claude-plugin", "plugin.json"), "utf8")).userConfig as object);
+
+function answers(typed: Record<string, string | string[]>, ...after: string[]): string {
+  const lines = SETTING_KEYS.flatMap((k) => typed[k] ?? "");
+  return [...lines, ...after].map((l) => `${l}\n`).join("");
 }
 
 function commands(state: State): string[] {
@@ -258,7 +272,7 @@ describe("installer: full flow", () => {
   it("asks for the settings, offering the config file's values, and saves only what was typed", () => {
     const t = setup();
     fs.writeFileSync(t.config, JSON.stringify({ model: "old", max_parallel: 2 }));
-    const r = t.ask(`${DEAD}\n\n\n\n8\ny\n`);
+    const r = t.ask(answers({ base_url: DEAD, max_parallel: "8" }, "y"));
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("[old]");
     expect(t.readState().config).toEqual({ base_url: DEAD, max_parallel: "8" });
@@ -268,12 +282,49 @@ describe("installer: full flow", () => {
 
   it("asks again after an invalid setting", () => {
     const t = setup();
-    const r = t.ask(`not-a-url\n${DEAD}\n\n\nzero\n\nn\n`);
+    const r = t.ask(answers({ base_url: ["not-a-url", DEAD], context_tokens: ["zero", ""] }, "n"));
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("expected an http(s) URL");
     expect(r.stdout).toContain("expected a positive integer");
     expect(t.readState().config).toEqual({ base_url: DEAD });
     expect(fs.existsSync(t.target)).toBe(false);
+  });
+
+  it("asks every setting, showing the saved value, else the config file's, else the default", () => {
+    const t = setup(undefined, SOURCE, { config: { model: "saved", max_iters: "12", api_key: "k" } });
+    fs.writeFileSync(t.config, JSON.stringify({ model: "file", temperature: 0.5, extra_body: { top_k: 20 } }));
+    const r = t.ask(answers({}, "n"));
+    expect(r.status).toBe(0);
+    // Prompts are printed without a newline; the last one proves every question was reached.
+    expect(r.stdout).toContain("Usage log file (off disables it) [default ~/.underling/usage.jsonl]: ");
+    expect(r.stdout).toContain("Model name [saved]: ");
+    expect(r.stdout).toContain("API key [set]: ");
+    expect(r.stdout).toContain("Model/tool round trips per delegation [12]: ");
+    expect(r.stdout).toContain("Sampling temperature (0-2) [0.5]: ");
+    expect(r.stdout).toContain('Extra request fields (JSON object) [{"top_k":20}]: ');
+    expect(r.stdout).toContain("Seconds per delegation [default 1800]: ");
+    expect(r.stdout).toContain("nothing changed; the plugin keeps its current values");
+    // Enter everywhere saves nothing, so the saved values stay as they were.
+    expect(commands(t.readState()).some((c) => c.includes("--values-stdin"))).toBe(false);
+  });
+
+  it("validates typed settings and clears a saved value with -", () => {
+    const t = setup(undefined, SOURCE, { config: { model: "saved" } });
+    const r = t.ask(answers({
+      model: "-", allow_shell: ["maybe", "off"], extra_body: ["[1]", '{ "top_k": 20 }'], retries: ["11", "0"],
+    }, "n"));
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("expected true or false");
+    expect(r.stdout).toContain("expected a JSON object");
+    expect(r.stdout).toContain("expected an integer from 0 to 10");
+    expect(t.readState().config).toEqual({ model: "", allow_shell: "false", extra_body: '{"top_k":20}', retries: "0" });
+  });
+
+  it("accepts a flag for every setting", () => {
+    const t = setup();
+    const r = t.run("--yes", "--no-rules", "--max-iters", "12", "--review-on-finish", "no", "--usage-log", "off");
+    expect(r.status).toBe(0);
+    expect(t.readState().config).toEqual({ max_iters: "12", review_on_finish: "false", usage_log: "off" });
   });
 
   it("stops before installing when the Claude Code CLI is missing", () => {
@@ -300,7 +351,8 @@ describe("installer: full flow", () => {
     expect(r.stdout).toContain("dry run: claude plugin install subagent@underling --scope user");
     expect(r.stdout).toContain("dry run: nothing was changed");
     const cmds = commands(t.readState());
-    expect(cmds.some((c) => /^plugin (install|configure|marketplace add)/.test(c))).toBe(false);
+    // `plugin configure --json` only reads the saved values, so it may run.
+    expect(cmds.some((c) => /^plugin (install|configure|marketplace add)/.test(c) && !c.endsWith("--json"))).toBe(false);
     expect(fs.existsSync(t.target)).toBe(false);
   });
 

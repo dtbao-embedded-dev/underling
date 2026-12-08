@@ -129,6 +129,20 @@ export function configurePlugin(values, dryRun) {
   });
 }
 
+/**
+ * `claude plugin configure <id> --json`: the options schema and the saved values,
+ * or null when the CLI cannot report them (plugin not installed, older CLI).
+ */
+export function pluginSettings() {
+  const r = runClaude(["plugin", "configure", PLUGIN_ID, "--json"]);
+  if (r.status !== 0) return null;
+  try {
+    return JSON.parse(r.stdout);
+  } catch {
+    return null;
+  }
+}
+
 export function uninstallPlugin(dryRun) {
   if (!findInstalled()) return "absent";
   mustRun(["plugin", "uninstall", PLUGIN_ID], "uninstalling the plugin", { mutating: true, dryRun });

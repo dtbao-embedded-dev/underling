@@ -10,10 +10,13 @@ import { Fatal, Refusal, UsageError } from "./install/errors.mjs";
 import { detectPlatform, MIN_NODE_MAJOR } from "./install/platform.mjs";
 import {
   claudeVersion, configurePlugin, ensureMarketplace, findInstalled, GITHUB_REPO,
-  installPlugin, LEGACY_PLUGIN_ID, localMarketplace, PLUGIN_ID, pluginDetails, removeLegacyPlugin, uninstallPlugin,
+  installPlugin, LEGACY_PLUGIN_ID, localMarketplace, PLUGIN_ID, pluginDetails, pluginSettings, removeLegacyPlugin,
+  uninstallPlugin,
 } from "./install/plugin.mjs";
 import { openPrompter } from "./install/prompt.mjs";
-import { askSettings, fileDefaults, parseSetting, reportEndpoint, SETTINGS } from "./install/settings.mjs";
+import {
+  askSettings, fileDefaults, parseSetting, reportEndpoint, savedValues, SETTINGS, settingsUsage, shown,
+} from "./install/settings.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const SCOPES = ["user", "project", "local"];
@@ -26,12 +29,8 @@ const USAGE = `usage: install.sh | install.bat [options]
     --local                 install from this folder (default when it is a checkout)
     --scope <scope>         user (default), project or local
     --no-plugin             skip the plugin, only handle the rules
-  settings (saved in the plugin's own settings)
-    --base-url <url>        OpenAI-compatible endpoint ending in /v1
-    --model <name>          model served by that endpoint
-    --api-key <key>         bearer key, "-" removes it
-    --context-tokens <n>    context window in tokens
-    --max-parallel <n>      delegations sent to the server at once
+  settings (saved in the plugin's own settings; "-" clears a saved value)
+${settingsUsage()}
   rules (default target: ~/.claude/CLAUDE.md)
     --project <dir>         install into <dir>/CLAUDE.md
     --target <file>         install into this file
@@ -128,14 +127,16 @@ function marketplaceWanted(opts) {
 }
 
 async function settingsStep(opts, prompter) {
-  // Flag values become the defaults shown, so a scripted value can still be reviewed.
-  const defaults = { ...fileDefaults(), ...opts.settings };
-  const typed = prompter ? { ...opts.settings, ...(await askSettings(prompter, defaults)) } : { ...opts.settings };
-  if (!prompter && typed.base_url) await reportEndpoint({ ...defaults, ...typed });
+  // What the server sees today: the plugin's saved values over the config file.
+  // Flag values go on top, so a scripted value can still be reviewed.
+  const before = { ...fileDefaults(), ...savedValues(pluginSettings()) };
+  const current = { ...before, ...opts.settings };
+  const typed = prompter ? { ...opts.settings, ...(await askSettings(prompter, current)) } : { ...opts.settings };
+  if (!prompter && typed.base_url) await reportEndpoint({ ...current, ...typed });
   configurePlugin(typed, opts.dryRun);
   const saved = Object.keys(typed);
-  console.log(saved.length ? `  saved in the plugin: ${saved.join(", ")}` : "  nothing changed; the plugin keeps falling back to ~/.underling/config.json");
-  return { typed, effective: { ...fileDefaults(), ...typed } };
+  console.log(saved.length ? `  saved in the plugin: ${saved.join(", ")}` : "  nothing changed; the plugin keeps its current values");
+  return { typed, effective: { ...before, ...typed } };
 }
 
 async function rulesStep(opts, prompter, remove) {
@@ -153,8 +154,8 @@ async function rulesStep(opts, prompter, remove) {
 }
 
 function describeSettings(settings) {
-  return SETTINGS.filter((s) => settings.effective[s.key] !== undefined && settings.effective[s.key] !== "")
-    .map((s) => `${s.key} ${s.kind === "secret" ? "set" : settings.effective[s.key]}`)
+  return SETTINGS.filter((s) => shown(s, settings.effective[s.key]) !== "")
+    .map((s) => `${s.key} ${shown(s, settings.effective[s.key])}`)
     .join(", ") || "(none - set base_url and model before delegating)";
 }
 

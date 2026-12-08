@@ -66,10 +66,12 @@ It runs four steps and stops at the first one that cannot succeed:
    marketplace when it exists, else adds this folder (`--github` adds the GitHub
    repository instead), then `claude plugin install`, or `update` when the plugin
    is already there.
-3. **Plugin settings** — asks for the endpoint URL, model, API key, context window
-   and parallel width, offering `~/.underling/config.json` values as defaults,
-   lists the endpoint's models to confirm the URL and model, and saves what you
-   typed in the plugin's own settings (`claude plugin configure`).
+3. **Plugin settings** — asks for every key of the [configuration](#configuration)
+   table. Each question shows in brackets the value the plugin has saved, else the
+   one in `~/.underling/config.json`, else `default <value>`, the one the server
+   uses when the key is unset. Enter keeps it; `-` clears a saved value. After the
+   API key it lists the endpoint's models to confirm the URL and model. Only what
+   you typed is saved, in the plugin's own settings (`claude plugin configure`).
 4. **Delegation rules** — offers to install `templates/CLAUDE_UNDERLING.md`, a
    stricter rule set than the skill (every code edit goes through `delegate`, with
    four named exceptions), into `~/.claude/CLAUDE.md`.
@@ -87,9 +89,10 @@ in effect and the rules file.
 ```
 
 - In a terminal it asks; with `--yes`, or with piped input, it uses the flags and
-  defaults. Other flags: `--local`, `--scope user|project|local`, `--api-key`
-  (`-` removes it), `--context-tokens`, `--max-parallel`, `--no-plugin`,
-  `--target`, `--source`. `--help` lists them.
+  defaults. Every setting has a flag named after its key (`--max-iters 40`,
+  `--review-on-finish false`; `-` clears it). Other flags: `--local`,
+  `--scope user|project|local`, `--no-plugin`, `--target`, `--source`. `--help`
+  lists them with the defaults.
 - The rules block sits between `<!-- underling:begin -->` and
   `<!-- underling:end -->`; a rerun replaces it, and the previous file is saved as
   `<file>.bak`. A file that already holds an unmarked

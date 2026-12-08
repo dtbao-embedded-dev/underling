@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { CONFIG_KEYS, DEFAULTS, describeConfig } from "../src/config.js";
 
 const json = (p: string) => JSON.parse(readFileSync(p, "utf8"));
 
@@ -21,9 +22,9 @@ describe("plugin manifests", () => {
     expect(plugin.license).toBe(pkg.license);
   });
 
-  it("declares user settings without defaults, so the config file is not overridden", () => {
+  it("declares every config key as a user setting without defaults, so the config file is not overridden", () => {
     const { userConfig } = json(".claude-plugin/plugin.json");
-    expect(Object.keys(userConfig).sort()).toEqual(["api_key", "base_url", "context_tokens", "max_parallel", "model"]);
+    expect(Object.keys(userConfig).sort()).toEqual([...CONFIG_KEYS].sort());
     for (const opt of Object.values(userConfig) as Array<Record<string, unknown>>) {
       expect(opt).not.toHaveProperty("default");
       expect(opt.title).toBeTruthy();
@@ -44,6 +45,21 @@ describe("plugin manifests", () => {
     for (const key of Object.keys(userConfig)) {
       expect(server.env[`UNDERLING_${key.toUpperCase()}`]).toBe(`\${user_config.${key}}`);
     }
+  });
+
+  it("gives the installer a flag per user setting, in order, with the server's defaults", () => {
+    const r = spawnSync(process.execPath, ["scripts/install.mjs", "--help"], { encoding: "utf8" });
+    expect(r.status).toBe(0);
+    const rows = [...r.stdout.matchAll(/^ {4}--([a-z-]+) <[^>]+> +.*?(?:\(default ([^)]*)\))?$/gm)]
+      .map((m) => ({ key: m[1]!.replace(/-/g, "_"), def: m[2] }))
+      .filter((row) => CONFIG_KEYS.includes(row.key));
+    expect(rows.map((row) => row.key)).toEqual(Object.keys(json(".claude-plugin/plugin.json").userConfig));
+    // Defaults that are plain values must be the ones the server really uses.
+    const server = describeConfig(DEFAULTS);
+    for (const { key, def } of rows) {
+      if (def !== undefined && /^(\d+(\.\d+)?|true|false)$/.test(def)) expect(String(server[key])).toBe(def);
+    }
+    expect(rows.find((row) => row.key === "base_url")?.def).toBe(server.base_url);
   });
 
   it("lists the plugin at the repository root in the marketplace", () => {

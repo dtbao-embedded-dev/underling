@@ -30,15 +30,95 @@
       "description": "Bearer key, only if the endpoint requires one.",
       "sensitive": true
     },
+    "profile": {
+      "type": "string",
+      "title": "Profile",
+      "description": "Named profile from ~/.underling/config.json applied when a call names none. Blank means none."
+    },
     "context_tokens": {
       "type": "number",
       "title": "Context window (tokens)",
       "description": "The model's context size. Leave blank to read it from the server, else 32768."
     },
+    "max_output_tokens": {
+      "type": "number",
+      "title": "Max output tokens",
+      "description": "max_tokens per model call. Blank means 4096."
+    },
+    "temperature": {
+      "type": "number",
+      "title": "Temperature",
+      "description": "Sampling temperature, 0 to 2. Blank means 0.2."
+    },
+    "extra_body": {
+      "type": "string",
+      "title": "Extra request fields",
+      "description": "JSON object merged into every request, e.g. {\"top_k\": 20}. Blank means none."
+    },
     "max_parallel": {
       "type": "number",
       "title": "Max parallel delegations",
       "description": "How many delegations reach the model server at once; match the server's parallel slots. Blank means 4."
+    },
+    "max_iters": {
+      "type": "number",
+      "title": "Max iterations",
+      "description": "Model/tool round trips per delegation. Blank means 30."
+    },
+    "request_timeout": {
+      "type": "number",
+      "title": "Request timeout (s)",
+      "description": "Seconds per model call. Blank means 300."
+    },
+    "retries": {
+      "type": "number",
+      "title": "Retries",
+      "description": "Retries on network errors, 429 and 5xx, 0 to 10. Blank means 2."
+    },
+    "task_timeout": {
+      "type": "number",
+      "title": "Task timeout (s)",
+      "description": "Seconds per delegation. Blank means 1800."
+    },
+    "review_on_finish": {
+      "type": "boolean",
+      "title": "Review before finishing",
+      "description": "The subagent checks its work against the task once before it finishes. Blank means on."
+    },
+    "max_failures": {
+      "type": "number",
+      "title": "Max failures",
+      "description": "Failed attempts on one task before it is escalated back to the caller. Blank means 3."
+    },
+    "allow_shell": {
+      "type": "boolean",
+      "title": "Allow shell",
+      "description": "Give the subagent a shell tool. Blank means on."
+    },
+    "shell_path": {
+      "type": "string",
+      "title": "Shell path",
+      "description": "Shell for the shell tool. Blank means Git Bash on Windows, else bash."
+    },
+    "shell_timeout": {
+      "type": "number",
+      "title": "Shell timeout (s)",
+      "description": "Seconds per shell command. Blank means 120."
+    },
+    "tool_result_cap": {
+      "type": "number",
+      "title": "Tool result cap",
+      "description": "Characters of a tool result fed back to the model. Blank means 12000."
+    },
+    "log_file": {
+      "type": "string",
+      "title": "Log file",
+      "description": "Also append diagnostics to this file. Blank means stderr only."
+    },
+    "usage_log": {
+      "type": "string",
+      "title": "Usage log",
+      "description": "JSONL usage log of delegations; off disables it. Blank means ~/.underling/usage.jsonl."
     }
   },
   "mcpServers": {
@@ -51,8 +131,24 @@
         "UNDERLING_BASE_URL": "${user_config.base_url}",
         "UNDERLING_MODEL": "${user_config.model}",
         "UNDERLING_API_KEY": "${user_config.api_key}",
+        "UNDERLING_PROFILE": "${user_config.profile}",
         "UNDERLING_CONTEXT_TOKENS": "${user_config.context_tokens}",
-        "UNDERLING_MAX_PARALLEL": "${user_config.max_parallel}"
+        "UNDERLING_MAX_OUTPUT_TOKENS": "${user_config.max_output_tokens}",
+        "UNDERLING_TEMPERATURE": "${user_config.temperature}",
+        "UNDERLING_EXTRA_BODY": "${user_config.extra_body}",
+        "UNDERLING_MAX_PARALLEL": "${user_config.max_parallel}",
+        "UNDERLING_MAX_ITERS": "${user_config.max_iters}",
+        "UNDERLING_REQUEST_TIMEOUT": "${user_config.request_timeout}",
+        "UNDERLING_RETRIES": "${user_config.retries}",
+        "UNDERLING_TASK_TIMEOUT": "${user_config.task_timeout}",
+        "UNDERLING_REVIEW_ON_FINISH": "${user_config.review_on_finish}",
+        "UNDERLING_MAX_FAILURES": "${user_config.max_failures}",
+        "UNDERLING_ALLOW_SHELL": "${user_config.allow_shell}",
+        "UNDERLING_SHELL_PATH": "${user_config.shell_path}",
+        "UNDERLING_SHELL_TIMEOUT": "${user_config.shell_timeout}",
+        "UNDERLING_TOOL_RESULT_CAP": "${user_config.tool_result_cap}",
+        "UNDERLING_LOG_FILE": "${user_config.log_file}",
+        "UNDERLING_USAGE_LOG": "${user_config.usage_log}"
       }
     }
   }

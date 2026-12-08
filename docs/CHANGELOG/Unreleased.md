@@ -47,9 +47,9 @@
 ### Fixed
 
 - A question or analysis task no longer comes back as a note such as "the table is in my
-  final message": the subagent is told the caller receives only the `finish` arguments,
-  and text the model writes beside its `finish` call is now kept as the answer instead
-  of being dropped.
+  final message": the subagent is told the caller receives only the `finish` arguments.
+  Text the model writes beside its `finish` call is treated as reasoning: it goes to
+  the log (stderr and `log_file`, first 2000 characters) and never into the result.
 - The installer's closing hint no longer suggests `/reload-plugins` to load the new
   version: that command keeps the running MCP server, so the old server code went on
   answering. It now says to restart Claude Code or reconnect the server through `/mcp`,

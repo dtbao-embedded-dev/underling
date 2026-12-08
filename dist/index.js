@@ -37178,6 +37178,44 @@ ${untracked.split("\n").map((f) => `  ${f}`).join("\n")}`);
   return parts.join("\n");
 }
 
+// src/progress.ts
+var PROGRESS_INTERVAL_MS = 3e4;
+var ARG_KEYS = ["path", "pattern", "command"];
+var ARG_MAX = 60;
+function describeCall(name, args) {
+  for (const key of ARG_KEYS) {
+    const v = args[key];
+    if (typeof v !== "string" || !v.trim()) continue;
+    const flat = v.replace(/\s+/g, " ").trim();
+    return `${name} ${flat.length > ARG_MAX ? `${flat.slice(0, ARG_MAX)}\u2026` : flat}`;
+  }
+  return name;
+}
+function formatElapsed(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s}s`;
+  return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+}
+function formatTokens(n) {
+  return n < 1e3 ? String(n) : `${(n / 1e3).toFixed(1)}k`;
+}
+function formatProgress(p, elapsedS) {
+  if (!p) return `waiting for a model slot \xB7 ${formatElapsed(elapsedS)}`;
+  const parts = [`iteration ${p.iteration}/${p.maxIters}`, formatElapsed(elapsedS), p.activity];
+  if (p.touched > 0) parts.push(`${p.touched} file(s) written`);
+  if (p.outputTokens > 0) parts.push(`${formatTokens(p.outputTokens)} tokens out`);
+  return parts.join(" \xB7 ");
+}
+function startHeartbeat(read, send, intervalMs = PROGRESS_INTERVAL_MS) {
+  let tick = 0;
+  const timer = setInterval(() => {
+    tick++;
+    send(read(), tick).catch((e) => log("warn", `progress notification failed: ${e.message}`));
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
 // src/sandbox.ts
 import { existsSync as existsSync2, realpathSync, statSync } from "node:fs";
 import { dirname as dirname2, isAbsolute, join as join2, relative, resolve, sep } from "node:path";
@@ -37563,7 +37601,7 @@ function addUsage(total, reported, promptEstimate, replyEstimate) {
   total.input += input2 ?? promptEstimate;
   total.output += output2 ?? replyEstimate;
 }
-async function runDelegation(cfg, input2, deps = { chat }) {
+async function runDelegation(cfg, input2, deps = { chat }, onProgress) {
   const usage = { input: 0, output: 0, estimated: false };
   const base = { iterations: 0, touched: [], changes: "", model: cfg.model, usage };
   if (!cfg.model) {
@@ -37600,6 +37638,9 @@ ${input2.task}` }
   let ratio = 1;
   let nudged = false;
   let iterations = 0;
+  const report = (activity) => {
+    onProgress?.({ iteration: iterations, maxIters: cfg.maxIters, activity, touched: ctx.touched.size, outputTokens: usage.output });
+  };
   const done = async (status, summary, error62) => {
     clearTimeout(timer);
     const changes = input2.readOnly ? "" : await gitChangeReport(sandbox.root);
@@ -37608,6 +37649,7 @@ ${input2.task}` }
   try {
     while (iterations < cfg.maxIters) {
       iterations++;
+      report("waiting for the model");
       const trimmed = trimToBudget(messages, budget, ratio);
       if (trimmed.elided) log("info", `context trimmed: ${trimmed.elided} message(s) elided`);
       messages = trimmed.messages;
@@ -37644,6 +37686,7 @@ ${input2.task}` }
         if (c.function.name === "finish" && typeof args !== "string") {
           return await done("finished", typeof args.summary === "string" ? args.summary : "");
         }
+        report(describeCall(c.function.name, typeof args === "string" ? {} : args));
         const output2 = typeof args === "string" ? args : await runTool(c.function.name, args, ctx, { readOnly: input2.readOnly });
         messages.push({ role: "tool", tool_call_id: c.id, content: output2 });
       }
@@ -37784,6 +37827,15 @@ ${r.summary}`);
   }
   return parts.join("\n\n");
 }
+function startProgress(extra, read, intervalMs = PROGRESS_INTERVAL_MS) {
+  const token = extra._meta?.progressToken;
+  if (token === void 0) return () => {
+  };
+  return startHeartbeat(read, (message, tick) => extra.sendNotification({
+    method: "notifications/progress",
+    params: { progressToken: token, progress: tick, message }
+  }), intervalMs);
+}
 function registerDelegate(server, cfg, gate, attempts, deps) {
   server.registerTool(
     "delegate",
@@ -37791,7 +37843,7 @@ function registerDelegate(server, cfg, gate, attempts, deps) {
       description: "Hand a self-contained coding task to a local LLM subagent that reads, edits and runs commands inside working_dir, then returns a summary and the git changes. Use for mechanical or bulk work: searches, boilerplate, repetitive edits, test scaffolding. Several calls may run in parallel; give each its own working_dir or non-overlapping files. Pass the returned task_key on a retry; after max_failures failed attempts the task is handed back to you.",
       inputSchema: delegateSchema
     },
-    async (args) => {
+    async (args, extra) => {
       let callCfg;
       try {
         callCfg = applyCall(cfg, {
@@ -37817,7 +37869,16 @@ function registerDelegate(server, cfg, gate, attempts, deps) {
       if (begun.state.escalated) {
         return { content: [{ type: "text", text: escalationNotice(key, cfg.maxFailures) }], isError: true };
       }
-      const result = await gate.run(() => runDelegation(callCfg, input2, deps));
+      let latest;
+      const stopProgress = startProgress(extra, () => formatProgress(latest, (Date.now() - started) / 1e3));
+      let result;
+      try {
+        result = await gate.run(() => runDelegation(callCfg, input2, deps, (p) => {
+          latest = p;
+        }));
+      } finally {
+        stopProgress();
+      }
       const ended = attempts.end(workingDir, key, result.status);
       const durationS = (Date.now() - started) / 1e3;
       appendRecord(cfg.usageLog, {

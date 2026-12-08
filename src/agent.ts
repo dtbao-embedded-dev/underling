@@ -9,6 +9,7 @@ import { contextWindow, endpointOf } from "./context-window.js";
 import { gitChangeReport } from "./git-report.js";
 import { chat as realChat, type ChatMessage, type ToolSpec } from "./llm.js";
 import { log } from "./log.js";
+import { describeCall } from "./progress.js";
 import { SandboxError, openSandbox, type Sandbox } from "./sandbox.js";
 import { resolveShell } from "./shell.js";
 import { runTool, toolsFor, type ToolContext } from "./tools/index.js";
@@ -24,6 +25,9 @@ export type DelegationStatus = "finished" | "answered" | "max_iters" | "timeout"
 
 /** Tokens the local model read and wrote; `estimated` when the server reported none. */
 export type LocalUsage = { input: number; output: number; estimated: boolean };
+
+/** What the subagent is doing now, reported before each model call and tool run. */
+export type AgentProgress = { iteration: number; maxIters: number; activity: string; touched: number; outputTokens: number };
 
 export type DelegationResult = {
   status: DelegationStatus;
@@ -79,6 +83,7 @@ export async function runDelegation(
   cfg: Config,
   input: DelegateInput,
   deps: AgentDeps = { chat: realChat },
+  onProgress?: (p: AgentProgress) => void,
 ): Promise<DelegationResult> {
   const usage: LocalUsage = { input: 0, output: 0, estimated: false };
   const base = { iterations: 0, touched: [] as string[], changes: "", model: cfg.model, usage };
@@ -117,6 +122,9 @@ export async function runDelegation(
   let ratio = 1;
   let nudged = false;
   let iterations = 0;
+  const report = (activity: string): void => {
+    onProgress?.({ iteration: iterations, maxIters: cfg.maxIters, activity, touched: ctx.touched.size, outputTokens: usage.output });
+  };
 
   const done = async (status: DelegationStatus, summary: string, error?: string): Promise<DelegationResult> => {
     clearTimeout(timer);
@@ -127,6 +135,7 @@ export async function runDelegation(
   try {
     while (iterations < cfg.maxIters) {
       iterations++;
+      report("waiting for the model");
       const trimmed = trimToBudget(messages, budget, ratio);
       if (trimmed.elided) log("info", `context trimmed: ${trimmed.elided} message(s) elided`);
       messages = trimmed.messages;
@@ -162,6 +171,7 @@ export async function runDelegation(
         if (c.function.name === "finish" && typeof args !== "string") {
           return await done("finished", typeof args.summary === "string" ? args.summary : "");
         }
+        report(describeCall(c.function.name, typeof args === "string" ? {} : args));
         const output = typeof args === "string" ? args : await runTool(c.function.name, args, ctx, { readOnly: input.readOnly });
         messages.push({ role: "tool", tool_call_id: c.id, content: output });
       }

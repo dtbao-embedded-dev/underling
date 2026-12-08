@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runDelegation, type AgentDeps } from "../src/agent.js";
+import { runDelegation, type AgentDeps, type AgentProgress } from "../src/agent.js";
 import { DEFAULTS, type Config } from "../src/config.js";
 import { BackendError, type ChatRequest, type ChatResult, type ToolCall } from "../src/llm.js";
 
@@ -55,6 +55,21 @@ describe("runDelegation", () => {
     const second = deps.seen[1]!.messages.at(-1)!;
     expect(second).toMatchObject({ role: "tool", tool_call_id: "1" });
     expect(second.content).toContain("readme.txt");
+  });
+
+  it("reports progress before each model call and tool run", async () => {
+    const deps = scripted([
+      reply(null, [call("1", "read_file", { path: "readme.txt" })]),
+      reply(null, [call("2", "finish", { summary: "read it" })]),
+    ]);
+    const seen: AgentProgress[] = [];
+    await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps, (p) => seen.push(p));
+    expect(seen.map((p) => [p.iteration, p.activity])).toEqual([
+      [1, "waiting for the model"],
+      [1, "read_file readme.txt"],
+      [2, "waiting for the model"],
+    ]);
+    expect(seen[0]!.maxIters).toBe(cfg.maxIters);
   });
 
   it("sends only read tools in read-only mode and refuses a write", async () => {

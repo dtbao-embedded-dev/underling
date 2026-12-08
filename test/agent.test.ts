@@ -66,18 +66,26 @@ describe("runDelegation", () => {
     expect(r.summary).toBe("read 2 files");
   });
 
-  it("keeps text written beside the finish call as the answer", async () => {
-    const deps = scripted([reply("| a | b |", [call("1", "finish", { summary: "table above" })])]);
+  it("returns only the answer argument, not text written beside the finish call", async () => {
+    // The model often restates its answer as text too; merging the two repeated it.
+    const deps = scripted([
+      reply("Checked the totals.\n| a | b |", [call("1", "finish", { answer: "| a | b |\n| c | d |", summary: "ok" })]),
+    ]);
     const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
     expect(r.status).toBe("finished");
-    expect(r.answer).toBe("| a | b |");
-    expect(r.summary).toBe("table above");
+    expect(r.answer).toBe("| a | b |\n| c | d |");
+    expect(r.summary).toBe("ok");
   });
 
-  it("does not repeat text the answer already holds", async () => {
-    const deps = scripted([reply("the answer", [call("1", "finish", { answer: "Result: the answer", summary: "ok" })])]);
+  it("does not take text beside the finish call as a missing answer", async () => {
+    const deps = scripted([
+      reply("| a | b |", [call("1", "finish", { summary: "table above" })]),
+      reply(null, [call("2", "finish", { answer: "| a | b |", summary: "table" })]),
+    ]);
     const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
-    expect(r.answer).toBe("Result: the answer");
+    expect(r.iterations).toBe(2);
+    expect(deps.seen[1]!.messages.at(-1)!.content).toContain("answer is empty");
+    expect(r.answer).toBe("| a | b |");
   });
 
   it("sends a read-only finish with an empty answer back once", async () => {

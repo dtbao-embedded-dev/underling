@@ -73,11 +73,18 @@ function parseArgs(raw: string): Record<string, unknown> | string {
   }
 }
 
-/** Text the model wrote beside its finish call is kept: it is often the answer itself. */
-function finishAnswer(content: string | null | undefined, answer: string): string {
-  const text = content?.trim() ?? "";
-  if (!text || answer.includes(text)) return answer;
-  return answer ? `${text}\n\n${answer}` : text;
+const TRACE_CAP = 2000;
+
+/**
+ * Text the model writes beside its finish call is reasoning, not the result:
+ * it goes to the log for diagnosis and never into the answer, where it would
+ * repeat or replace what the arguments say.
+ */
+function logFinishText(content: string | null | undefined): void {
+  const text = content?.trim();
+  if (!text) return;
+  const shown = text.length > TRACE_CAP ? `${text.slice(0, TRACE_CAP)}...[${text.length - TRACE_CAP} more characters]` : text;
+  log("info", `text beside finish (not returned): ${shown}`);
 }
 
 /**
@@ -206,7 +213,8 @@ export async function runDelegation(
       for (const c of calls) {
         const args = parseArgs(c.function.arguments);
         if (c.function.name === "finish" && typeof args !== "string") {
-          const answer = finishAnswer(message.content, typeof args.answer === "string" ? args.answer : "");
+          logFinishText(message.content);
+          const answer = typeof args.answer === "string" ? args.answer : "";
           const summary = typeof args.summary === "string" ? args.summary : "";
           // Each push-back costs a round trip, so none is sent once the budget is spent.
           const roomLeft = iterations < cfg.maxIters;

@@ -37611,12 +37611,12 @@ function parseArgs(raw) {
     return "ERROR: tool arguments are not valid JSON; send a JSON object matching the tool's parameters";
   }
 }
-function finishAnswer(content, answer) {
-  const text = content?.trim() ?? "";
-  if (!text || answer.includes(text)) return answer;
-  return answer ? `${text}
-
-${answer}` : text;
+var TRACE_CAP = 2e3;
+function logFinishText(content) {
+  const text = content?.trim();
+  if (!text) return;
+  const shown = text.length > TRACE_CAP ? `${text.slice(0, TRACE_CAP)}...[${text.length - TRACE_CAP} more characters]` : text;
+  log("info", `text beside finish (not returned): ${shown}`);
 }
 function reviewPrompt(task, readOnly, touched, changes) {
   const lines = ["Not finished yet: check your work against the task before calling finish again.", "", "Task:", task, ""];
@@ -37724,7 +37724,8 @@ ${input2.task}` }
       for (const c of calls) {
         const args = parseArgs(c.function.arguments);
         if (c.function.name === "finish" && typeof args !== "string") {
-          const answer = finishAnswer(message.content, typeof args.answer === "string" ? args.answer : "");
+          logFinishText(message.content);
+          const answer = typeof args.answer === "string" ? args.answer : "";
           const summary = typeof args.summary === "string" ? args.summary : "";
           const roomLeft = iterations < cfg.maxIters;
           if (roomLeft && input2.readOnly && !answer && !answerRequested) {

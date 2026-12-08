@@ -6,8 +6,9 @@ description: Delegate self-contained coding grunt work — codebase searches, bo
 # underling: delegate to a local LLM
 
 `delegate` runs a tool-calling agent on a local model (read, list, grep, write,
-edit, shell, all confined to `working_dir`) and returns a summary, the files it
-wrote and `git diff --stat`.
+edit, shell, all confined to `working_dir`) and returns its answer, a summary, the
+files it wrote and `git diff --stat`. The subagent checks its own work once before
+it finishes; that is not your review.
 
 ## When it fits
 

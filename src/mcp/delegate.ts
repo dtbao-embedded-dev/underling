@@ -41,6 +41,7 @@ export function formatResult(r: DelegationResult, cfg: Config, task?: TaskInfo):
   const parts = [head];
   if (r.touched.length) parts.push(`files written: ${r.touched.join(", ")}`);
   if (r.changes) parts.push(`git changes:\n${r.changes}`);
+  if (r.answer) parts.push(`answer:\n${r.answer}`);
   if (r.summary) parts.push(`summary:\n${r.summary}`);
   if (r.status !== "error") {
     const est = r.usage.estimated ? " (estimated)" : "";

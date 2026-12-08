@@ -1,7 +1,8 @@
 /**
  * One delegation: a tool-calling loop on the local model that ends when the
- * model calls `finish`, answers twice without a tool, hits max_iters, or runs
- * out of time. Transport-free, so it is tested without an MCP server.
+ * model calls `finish` (its first call is sent back for review unless
+ * review_on_finish is off), answers twice without a tool, hits max_iters, or
+ * runs out of time. Transport-free, so it is tested without an MCP server.
  */
 import type { Config } from "./config.js";
 import { estimateTokens, trimToBudget } from "./context.js";
@@ -31,6 +32,8 @@ export type AgentProgress = { iteration: number; maxIters: number; activity: str
 
 export type DelegationResult = {
   status: DelegationStatus;
+  /** The content the task asked for (a list, a table, findings); empty for a pure change. */
+  answer: string;
   summary: string;
   iterations: number;
   touched: string[];
@@ -50,13 +53,15 @@ How to work:
 - Remove anything your verification created that the task did not ask for
   (caches such as __pycache__, build output, temporary files).
 - All paths are relative to the working directory; you cannot leave it.
-- When done, or when you cannot go further, call finish. Its summary is the only
-  text the caller receives. If the task asks for information (a list, a table,
-  findings, an answer), put that full content in the summary itself, never a note
-  that you produced it. For a change, say what you changed, how you verified it,
-  and anything left undone.`;
+- When done, or when you cannot go further, call finish. The caller receives only
+  its arguments. answer: the full content the task asks for (a list, a table,
+  findings), never a note that you produced it; leave it empty for a pure change.
+  summary: what you changed, how you verified it, and anything left undone.`;
 
-const NUDGE = "Use a tool to continue the task, or call finish if it is done; its summary must hold the full answer the task asks for.";
+const NUDGE = "Use a tool to continue the task, or call finish if it is done; put the full result the task asks for in its answer.";
+
+const EMPTY_ANSWER = "ERROR: answer is empty. This is a read-only task, so the caller needs its result: " +
+  "put the full content the task asks for in answer (not a note that you produced it), then call finish again.";
 
 function parseArgs(raw: string): Record<string, unknown> | string {
   try {
@@ -69,10 +74,27 @@ function parseArgs(raw: string): Record<string, unknown> | string {
 }
 
 /** Text the model wrote beside its finish call is kept: it is often the answer itself. */
-function finishSummary(content: string | null | undefined, summary: string): string {
+function finishAnswer(content: string | null | undefined, answer: string): string {
   const text = content?.trim() ?? "";
-  if (!text || summary.includes(text)) return summary;
-  return summary ? `${text}\n\n${summary}` : text;
+  if (!text || answer.includes(text)) return answer;
+  return answer ? `${text}\n\n${answer}` : text;
+}
+
+/**
+ * Sent back instead of accepting the first finish: the task and what actually
+ * changed, so the model compares its claim with the work before finishing.
+ */
+function reviewPrompt(task: string, readOnly: boolean, touched: string[], changes: string): string {
+  const lines = ["Not finished yet: check your work against the task before calling finish again.", "", "Task:", task, ""];
+  if (readOnly) {
+    lines.push("Does answer hold the full result the task asks for: every item, in the requested format, not a note that you produced it?");
+  } else {
+    lines.push(`Files you wrote: ${touched.length ? touched.join(", ") : "none"}`);
+    lines.push(changes ? `Changes in the working tree:\n${changes}` : "Changes in the working tree: none");
+    lines.push("Is every part of the task done and verified, with nothing changed that the task did not ask for?");
+  }
+  lines.push("", "If yes, call finish again (you may correct answer and summary). If not, fix it first.");
+  return lines.join("\n");
 }
 
 /** Add one model call to the running total, estimating whatever the server left out. */
@@ -98,13 +120,13 @@ export async function runDelegation(
   const usage: LocalUsage = { input: 0, output: 0, estimated: false };
   const base = { iterations: 0, touched: [] as string[], changes: "", model: cfg.model, usage };
   if (!cfg.model) {
-    return { ...base, status: "error", summary: "", error: "no model configured: set model in the plugin settings, UNDERLING_MODEL or ~/.underling/config.json" };
+    return { ...base, status: "error", answer: "", summary: "", error: "no model configured: set model in the plugin settings, UNDERLING_MODEL or ~/.underling/config.json" };
   }
   let sandbox: Sandbox;
   try {
     sandbox = openSandbox(input.workingDir);
   } catch (e) {
-    return { ...base, status: "error", summary: "", error: e instanceof SandboxError ? e.message : String(e) };
+    return { ...base, status: "error", answer: "", summary: "", error: e instanceof SandboxError ? e.message : String(e) };
   }
 
   const shell = cfg.allowShell ? resolveShell(cfg.shellPath) : undefined;
@@ -131,15 +153,20 @@ export async function runDelegation(
   const endpoint = endpointOf(cfg);
   let ratio = 1;
   let nudged = false;
+  let answerRequested = false;
+  let reviewed = !cfg.reviewOnFinish;
   let iterations = 0;
   const report = (activity: string): void => {
     onProgress?.({ iteration: iterations, maxIters: cfg.maxIters, activity, touched: ctx.touched.size, outputTokens: usage.output });
   };
 
-  const done = async (status: DelegationStatus, summary: string, error?: string): Promise<DelegationResult> => {
+  const done = async (
+    status: DelegationStatus, summary: string, extra: { answer?: string; error?: string } = {},
+  ): Promise<DelegationResult> => {
     clearTimeout(timer);
     const changes = input.readOnly ? "" : await gitChangeReport(sandbox.root);
-    return { status, summary, iterations, touched: [...ctx.touched].sort(), changes, model: cfg.model, usage, ...(error ? { error } : {}) };
+    const { answer = "", error } = extra;
+    return { status, answer, summary, iterations, touched: [...ctx.touched].sort(), changes, model: cfg.model, usage, ...(error ? { error } : {}) };
   };
 
   try {
@@ -157,7 +184,7 @@ export async function runDelegation(
         }, timeout.signal);
       } catch (e) {
         if (timeout.signal.aborted) return await done("timeout", `stopped: the task exceeded task_timeout (${cfg.taskTimeoutSec}s)`);
-        return await done("error", "", (e as Error).message);
+        return await done("error", "", { error: (e as Error).message });
       }
 
       const prompt = result.usage?.prompt_tokens;
@@ -179,7 +206,23 @@ export async function runDelegation(
       for (const c of calls) {
         const args = parseArgs(c.function.arguments);
         if (c.function.name === "finish" && typeof args !== "string") {
-          return await done("finished", finishSummary(message.content, typeof args.summary === "string" ? args.summary : ""));
+          const answer = finishAnswer(message.content, typeof args.answer === "string" ? args.answer : "");
+          const summary = typeof args.summary === "string" ? args.summary : "";
+          // Each push-back costs a round trip, so none is sent once the budget is spent.
+          const roomLeft = iterations < cfg.maxIters;
+          if (roomLeft && input.readOnly && !answer && !answerRequested) {
+            answerRequested = true;
+            messages.push({ role: "tool", tool_call_id: c.id, content: EMPTY_ANSWER });
+            continue;
+          }
+          if (roomLeft && !reviewed) {
+            reviewed = true;
+            report("reviewing its work before finishing");
+            const changes = input.readOnly ? "" : await gitChangeReport(sandbox.root);
+            messages.push({ role: "tool", tool_call_id: c.id, content: reviewPrompt(input.task, input.readOnly, [...ctx.touched].sort(), changes) });
+            continue;
+          }
+          return await done("finished", summary, { answer });
         }
         report(describeCall(c.function.name, typeof args === "string" ? {} : args));
         const output = typeof args === "string" ? args : await runTool(c.function.name, args, ctx, { readOnly: input.readOnly });

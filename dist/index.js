@@ -36737,6 +36737,7 @@ var DEFAULTS = {
   retries: 2,
   taskTimeoutSec: 1800,
   allowShell: true,
+  reviewOnFinish: true,
   shellPath: void 0,
   shellTimeoutSec: 120,
   toolResultCap: 12e3,
@@ -36762,6 +36763,7 @@ var SCALARS = {
   retries: ["retries", external_exports.number().int().min(0).max(10)],
   task_timeout: ["taskTimeoutSec", posInt],
   allow_shell: ["allowShell", external_exports.boolean()],
+  review_on_finish: ["reviewOnFinish", external_exports.boolean()],
   shell_path: ["shellPath", external_exports.string().min(1)],
   shell_timeout: ["shellTimeoutSec", posInt],
   tool_result_cap: ["toolResultCap", posInt],
@@ -36770,6 +36772,7 @@ var SCALARS = {
   max_failures: ["maxFailures", posInt],
   profile: ["profile", external_exports.string().min(1)]
 };
+var CONFIG_KEYS = Object.keys(SCALARS);
 var PROFILE_KEYS = [
   "base_url",
   "api_key",
@@ -36792,6 +36795,7 @@ var NUMBER_KEYS = /* @__PURE__ */ new Set([
   "tool_result_cap",
   "max_failures"
 ]);
+var BOOLEAN_KEYS = /* @__PURE__ */ new Set(["allow_shell", "review_on_finish"]);
 function check2(key, schema, value, where) {
   const r = schema.safeParse(value);
   if (!r.success) {
@@ -36819,7 +36823,7 @@ function parseEnvValue(key, raw) {
       throw new ConfigError(`environment: extra_body \u2014 not valid JSON`);
     }
   }
-  if (key === "allow_shell") {
+  if (BOOLEAN_KEYS.has(key)) {
     const v = raw.toLowerCase();
     if (["1", "true", "yes", "on"].includes(v)) return true;
     if (["0", "false", "no", "off"].includes(v)) return false;
@@ -36929,6 +36933,7 @@ function describeConfig(cfg) {
     retries: cfg.retries,
     task_timeout: cfg.taskTimeoutSec,
     allow_shell: cfg.allowShell,
+    review_on_finish: cfg.reviewOnFinish,
     shell_path: cfg.shellPath ?? "(auto)",
     shell_timeout: cfg.shellTimeoutSec,
     tool_result_cap: cfg.toolResultCap,
@@ -37389,10 +37394,16 @@ var editFileTool = {
 // src/tools/finish.ts
 var finishTool = {
   name: "finish",
-  description: "Call once the task is complete (or cannot be completed). The summary is the only text the caller receives: for a question or analysis task put the full answer in it; for a change say what changed and how it was verified.",
+  description: "Call once the task is complete (or cannot be completed). The caller receives only these arguments: put the result the task asks for in answer, and what you did in summary.",
   parameters: {
     type: "object",
-    properties: { summary: { type: "string", description: "The full answer for a question or analysis task; for a change: what was done, what was verified, what is left" } },
+    properties: {
+      answer: {
+        type: "string",
+        description: "The full content the task asks for (a list, a table, findings), not a note that you produced it. Empty for a pure code change."
+      },
+      summary: { type: "string", description: "What was done, what was verified, what is left" }
+    },
     required: ["summary"]
   },
   mutates: false,
@@ -37585,12 +37596,12 @@ How to work:
 - Remove anything your verification created that the task did not ask for
   (caches such as __pycache__, build output, temporary files).
 - All paths are relative to the working directory; you cannot leave it.
-- When done, or when you cannot go further, call finish. Its summary is the only
-  text the caller receives. If the task asks for information (a list, a table,
-  findings, an answer), put that full content in the summary itself, never a note
-  that you produced it. For a change, say what you changed, how you verified it,
-  and anything left undone.`;
-var NUDGE = "Use a tool to continue the task, or call finish if it is done; its summary must hold the full answer the task asks for.";
+- When done, or when you cannot go further, call finish. The caller receives only
+  its arguments. answer: the full content the task asks for (a list, a table,
+  findings), never a note that you produced it; leave it empty for a pure change.
+  summary: what you changed, how you verified it, and anything left undone.`;
+var NUDGE = "Use a tool to continue the task, or call finish if it is done; put the full result the task asks for in its answer.";
+var EMPTY_ANSWER = "ERROR: answer is empty. This is a read-only task, so the caller needs its result: put the full content the task asks for in answer (not a note that you produced it), then call finish again.";
 function parseArgs(raw) {
   try {
     const v = JSON.parse(raw || "{}");
@@ -37600,12 +37611,25 @@ function parseArgs(raw) {
     return "ERROR: tool arguments are not valid JSON; send a JSON object matching the tool's parameters";
   }
 }
-function finishSummary(content, summary) {
+function finishAnswer(content, answer) {
   const text = content?.trim() ?? "";
-  if (!text || summary.includes(text)) return summary;
-  return summary ? `${text}
+  if (!text || answer.includes(text)) return answer;
+  return answer ? `${text}
 
-${summary}` : text;
+${answer}` : text;
+}
+function reviewPrompt(task, readOnly, touched, changes) {
+  const lines = ["Not finished yet: check your work against the task before calling finish again.", "", "Task:", task, ""];
+  if (readOnly) {
+    lines.push("Does answer hold the full result the task asks for: every item, in the requested format, not a note that you produced it?");
+  } else {
+    lines.push(`Files you wrote: ${touched.length ? touched.join(", ") : "none"}`);
+    lines.push(changes ? `Changes in the working tree:
+${changes}` : "Changes in the working tree: none");
+    lines.push("Is every part of the task done and verified, with nothing changed that the task did not ask for?");
+  }
+  lines.push("", "If yes, call finish again (you may correct answer and summary). If not, fix it first.");
+  return lines.join("\n");
 }
 function addUsage(total, reported, promptEstimate, replyEstimate) {
   const input2 = reported?.prompt_tokens;
@@ -37618,13 +37642,13 @@ async function runDelegation(cfg, input2, deps = { chat }, onProgress) {
   const usage = { input: 0, output: 0, estimated: false };
   const base = { iterations: 0, touched: [], changes: "", model: cfg.model, usage };
   if (!cfg.model) {
-    return { ...base, status: "error", summary: "", error: "no model configured: set model in the plugin settings, UNDERLING_MODEL or ~/.underling/config.json" };
+    return { ...base, status: "error", answer: "", summary: "", error: "no model configured: set model in the plugin settings, UNDERLING_MODEL or ~/.underling/config.json" };
   }
   let sandbox;
   try {
     sandbox = openSandbox(input2.workingDir);
   } catch (e) {
-    return { ...base, status: "error", summary: "", error: e instanceof SandboxError ? e.message : String(e) };
+    return { ...base, status: "error", answer: "", summary: "", error: e instanceof SandboxError ? e.message : String(e) };
   }
   const shell = cfg.allowShell ? resolveShell(cfg.shellPath) : void 0;
   const tools = toolsFor({ readOnly: input2.readOnly, shellAvailable: shell !== void 0 });
@@ -37650,14 +37674,17 @@ ${input2.task}` }
   const endpoint = endpointOf(cfg);
   let ratio = 1;
   let nudged = false;
+  let answerRequested = false;
+  let reviewed = !cfg.reviewOnFinish;
   let iterations = 0;
   const report = (activity) => {
     onProgress?.({ iteration: iterations, maxIters: cfg.maxIters, activity, touched: ctx.touched.size, outputTokens: usage.output });
   };
-  const done = async (status, summary, error62) => {
+  const done = async (status, summary, extra = {}) => {
     clearTimeout(timer);
     const changes = input2.readOnly ? "" : await gitChangeReport(sandbox.root);
-    return { status, summary, iterations, touched: [...ctx.touched].sort(), changes, model: cfg.model, usage, ...error62 ? { error: error62 } : {} };
+    const { answer = "", error: error62 } = extra;
+    return { status, answer, summary, iterations, touched: [...ctx.touched].sort(), changes, model: cfg.model, usage, ...error62 ? { error: error62 } : {} };
   };
   try {
     while (iterations < cfg.maxIters) {
@@ -37678,7 +37705,7 @@ ${input2.task}` }
         }, timeout.signal);
       } catch (e) {
         if (timeout.signal.aborted) return await done("timeout", `stopped: the task exceeded task_timeout (${cfg.taskTimeoutSec}s)`);
-        return await done("error", "", e.message);
+        return await done("error", "", { error: e.message });
       }
       const prompt = result.usage?.prompt_tokens;
       if (prompt) ratio = Math.min(4, Math.max(0.5, prompt / (estimateTokens(messages) + toolTokens)));
@@ -37697,7 +37724,22 @@ ${input2.task}` }
       for (const c of calls) {
         const args = parseArgs(c.function.arguments);
         if (c.function.name === "finish" && typeof args !== "string") {
-          return await done("finished", finishSummary(message.content, typeof args.summary === "string" ? args.summary : ""));
+          const answer = finishAnswer(message.content, typeof args.answer === "string" ? args.answer : "");
+          const summary = typeof args.summary === "string" ? args.summary : "";
+          const roomLeft = iterations < cfg.maxIters;
+          if (roomLeft && input2.readOnly && !answer && !answerRequested) {
+            answerRequested = true;
+            messages.push({ role: "tool", tool_call_id: c.id, content: EMPTY_ANSWER });
+            continue;
+          }
+          if (roomLeft && !reviewed) {
+            reviewed = true;
+            report("reviewing its work before finishing");
+            const changes = input2.readOnly ? "" : await gitChangeReport(sandbox.root);
+            messages.push({ role: "tool", tool_call_id: c.id, content: reviewPrompt(input2.task, input2.readOnly, [...ctx.touched].sort(), changes) });
+            continue;
+          }
+          return await done("finished", summary, { answer });
         }
         report(describeCall(c.function.name, typeof args === "string" ? {} : args));
         const output2 = typeof args === "string" ? args : await runTool(c.function.name, args, ctx, { readOnly: input2.readOnly });
@@ -37824,6 +37866,8 @@ function formatResult(r, cfg, task) {
   if (r.touched.length) parts.push(`files written: ${r.touched.join(", ")}`);
   if (r.changes) parts.push(`git changes:
 ${r.changes}`);
+  if (r.answer) parts.push(`answer:
+${r.answer}`);
   if (r.summary) parts.push(`summary:
 ${r.summary}`);
   if (r.status !== "error") {

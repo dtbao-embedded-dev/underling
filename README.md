@@ -167,6 +167,13 @@ A delegation ends when the model calls `finish` (`finished`), answers twice
 without calling a tool (`answered`), reaches `max_iters`, or exceeds
 `task_timeout`. A backend failure returns an error result instead.
 
+`finish` carries two fields, shown in the result as `answer:` and `summary:`: the
+content the task asked for (a list, a table, findings) and a note on what was done
+and verified. A read-only task that finishes with an empty answer is sent back
+once to fill it in. With `review_on_finish` on (the default), the first `finish` is
+also sent back with the task, the files written and `git diff --stat`, so the model
+checks its claim against the work before it calls `finish` again.
+
 ### Usage log and escalation
 
 Every delegation appends a line to the usage log (`~/.underling/usage.jsonl` by
@@ -219,6 +226,7 @@ The config file is the JSON file named by `UNDERLING_CONFIG`, else
 | `retries` | `UNDERLING_RETRIES` | 2 | Retries on network errors, 429 and 5xx |
 | `task_timeout` | `UNDERLING_TASK_TIMEOUT` | 1800 | Seconds per delegation |
 | `allow_shell` | `UNDERLING_ALLOW_SHELL` | `true` | `false` removes the `shell` tool |
+| `review_on_finish` | `UNDERLING_REVIEW_ON_FINISH` | `true` | Send the first `finish` back with the task and the changes for a self-check; `false` saves that round trip |
 | `shell_path` | `UNDERLING_SHELL_PATH` | Git Bash on Windows, else bash | Shell for the `shell` tool (`cmd` and PowerShell also work) |
 | `shell_timeout` | `UNDERLING_SHELL_TIMEOUT` | 120 | Seconds per shell command |
 | `tool_result_cap` | `UNDERLING_TOOL_RESULT_CAP` | 12000 | Characters of a tool result fed back to the model |

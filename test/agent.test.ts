@@ -8,7 +8,8 @@ import { DEFAULTS, type Config } from "../src/config.js";
 import { BackendError, type ChatRequest, type ChatResult, type ToolCall } from "../src/llm.js";
 
 let root: string;
-const cfg: Config = { ...DEFAULTS, model: "fake-model", contextTokens: 32768, allowShell: false };
+// Review is off here so one finish ends a script; the review tests turn it on.
+const cfg: Config = { ...DEFAULTS, model: "fake-model", contextTokens: 32768, allowShell: false, reviewOnFinish: false };
 
 const call = (id: string, name: string, args: unknown): ToolCall =>
   ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
@@ -57,29 +58,93 @@ describe("runDelegation", () => {
     expect(second.content).toContain("readme.txt");
   });
 
-  it("keeps text written beside the finish call", async () => {
+  it("returns the finish answer apart from the summary", async () => {
+    const deps = scripted([reply(null, [call("1", "finish", { answer: "| a | b |", summary: "read 2 files" })])]);
+    const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
+    expect(r.status).toBe("finished");
+    expect(r.answer).toBe("| a | b |");
+    expect(r.summary).toBe("read 2 files");
+  });
+
+  it("keeps text written beside the finish call as the answer", async () => {
     const deps = scripted([reply("| a | b |", [call("1", "finish", { summary: "table above" })])]);
     const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
     expect(r.status).toBe("finished");
-    expect(r.summary).toBe("| a | b |\n\ntable above");
+    expect(r.answer).toBe("| a | b |");
+    expect(r.summary).toBe("table above");
   });
 
-  it("ignores blank text beside the finish call", async () => {
-    const deps = scripted([reply("  \n", [call("1", "finish", { summary: "ok" })])]);
+  it("does not repeat text the answer already holds", async () => {
+    const deps = scripted([reply("the answer", [call("1", "finish", { answer: "Result: the answer", summary: "ok" })])]);
     const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
-    expect(r.summary).toBe("ok");
+    expect(r.answer).toBe("Result: the answer");
   });
 
-  it("does not repeat text the summary already holds", async () => {
-    const deps = scripted([reply("the answer", [call("1", "finish", { summary: "Result: the answer" })])]);
+  it("sends a read-only finish with an empty answer back once", async () => {
+    const deps = scripted([
+      reply("  \n", [call("1", "finish", { summary: "produced the table" })]),
+      reply(null, [call("2", "finish", { answer: "| a |", summary: "produced the table" })]),
+    ]);
     const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
-    expect(r.summary).toBe("Result: the answer");
+    expect(r.status).toBe("finished");
+    expect(r.iterations).toBe(2);
+    expect(r.answer).toBe("| a |");
+    const pushedBack = deps.seen[1]!.messages.at(-1)!;
+    expect(pushedBack).toMatchObject({ role: "tool", tool_call_id: "1" });
+    expect(pushedBack.content).toContain("answer is empty");
+  });
+
+  it("accepts a second empty answer rather than looping", async () => {
+    const deps = scripted([
+      reply(null, [call("1", "finish", { summary: "nothing found" })]),
+      reply(null, [call("2", "finish", { summary: "nothing found" })]),
+    ]);
+    const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
+    expect(r.status).toBe("finished");
+    expect(r.answer).toBe("");
+    expect(r.summary).toBe("nothing found");
+  });
+
+  it("reviews the first finish against the task and the changes", async () => {
+    const deps = scripted([
+      reply(null, [call("1", "write_file", { path: "out.txt", content: "done" })]),
+      reply(null, [call("2", "finish", { summary: "first claim" })]),
+      reply(null, [call("3", "finish", { summary: "checked" })]),
+    ]);
+    const r = await runDelegation(
+      { ...cfg, reviewOnFinish: true }, { task: "create out.txt", workingDir: root, readOnly: false }, deps);
+    expect(r.status).toBe("finished");
+    expect(r.iterations).toBe(3);
+    expect(r.summary).toBe("checked");
+    const review = deps.seen[2]!.messages.at(-1)!;
+    expect(review).toMatchObject({ role: "tool", tool_call_id: "2" });
+    expect(review.content).toContain("create out.txt");
+    expect(review.content).toContain("Files you wrote: out.txt");
+  });
+
+  it("tells the reviewing model when nothing changed", async () => {
+    const deps = scripted([
+      reply(null, [call("1", "finish", { summary: "done" })]),
+      reply(null, [call("2", "finish", { summary: "done" })]),
+    ]);
+    await runDelegation({ ...cfg, reviewOnFinish: true }, { task: "t", workingDir: root, readOnly: false }, deps);
+    const review = deps.seen[1]!.messages.at(-1)!.content;
+    expect(review).toContain("Files you wrote: none");
+    expect(review).toContain("Changes in the working tree: none");
+  });
+
+  it("skips the review when no iteration is left", async () => {
+    const deps = scripted([reply(null, [call("1", "finish", { summary: "done" })])]);
+    const r = await runDelegation(
+      { ...cfg, reviewOnFinish: true, maxIters: 1 }, { task: "t", workingDir: root, readOnly: false }, deps);
+    expect(r.status).toBe("finished");
+    expect(r.summary).toBe("done");
   });
 
   it("reports progress before each model call and tool run", async () => {
     const deps = scripted([
       reply(null, [call("1", "read_file", { path: "readme.txt" })]),
-      reply(null, [call("2", "finish", { summary: "read it" })]),
+      reply(null, [call("2", "finish", { answer: "hello", summary: "read it" })]),
     ]);
     const seen: AgentProgress[] = [];
     await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps, (p) => seen.push(p));
@@ -94,7 +159,7 @@ describe("runDelegation", () => {
   it("sends only read tools in read-only mode and refuses a write", async () => {
     const deps = scripted([
       reply(null, [call("1", "write_file", { path: "x.txt", content: "x" })]),
-      reply(null, [call("2", "finish", { summary: "could not write" })]),
+      reply(null, [call("2", "finish", { answer: "nothing written", summary: "could not write" })]),
     ]);
     const r = await runDelegation(cfg, { task: "t", workingDir: root, readOnly: true }, deps);
     expect(deps.seen[0]!.tools.map((t) => t.function.name).sort()).toEqual(["finish", "grep", "list_dir", "read_file"]);

@@ -114,9 +114,16 @@ or, in two steps:
 /plugin install subagent@underling
 ```
 
-Claude Code asks for the endpoint URL, model, API key, context window and parallel
-width. Any field left blank falls back to `~/.underling/config.json`, then to the
+Claude Code asks for the plugin settings, one per [configuration](#configuration)
+key. Any field left blank falls back to `~/.underling/config.json`, then to the
 built-in default. Run `/subagent:status` to check the connection.
+
+After an update, or a rebuild of `dist/index.js`, the new server code runs only once
+the MCP server restarts: restart Claude Code, or run `/mcp`, pick
+`plugin:subagent:local` and choose **Reconnect**. `/reload-plugins` rereads the
+skills, the commands and the manifest but keeps the running server. `/subagent:status`
+lists every configuration key, so a key missing from its output means the old
+server is still running.
 
 > **Upgrading from v0.3.x or older.** The plugin was named `underling`, and
 > Claude Code showed its tools as "Plugin Underling Underling". It is now
@@ -267,6 +274,10 @@ npm run typecheck
 npm test
 npm run build      # rewrites dist/index.js; commit it — the plugin runs the bundle
 ```
+
+A plugin installed from this folder picks up the new bundle only after its MCP
+server restarts (`/mcp` → `plugin:subagent:local` → **Reconnect**);
+`/reload-plugins` is not enough.
 
 The CI workflow is the authoritative build recipe, and fails when the committed
 `dist/` does not match the sources.

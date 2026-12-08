@@ -181,7 +181,9 @@ function printSummary(result, opts) {
     line("Rules", `${r.file} - ${r.status}${r.backup ? ` (backup: ${r.backup})` : ""}${r.reason ? `: ${r.reason}` : ""}`);
   }
   if (!opts.uninstall && result.plugin && !opts.dryRun) {
-    console.log("\nNext: restart Claude Code (or run /reload-plugins), then /subagent:status");
+    // /reload-plugins rereads skills and the manifest but keeps a running MCP server.
+    console.log("\nNext: restart Claude Code, or reconnect the server with /mcp → plugin:subagent:local → Reconnect");
+    console.log("      (/reload-plugins does not restart it), then run /subagent:status");
   }
 }
 

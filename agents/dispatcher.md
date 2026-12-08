@@ -1,7 +1,7 @@
 ---
 name: dispatcher
 description: Splits bulk mechanical coding work into independent, self-contained tasks and runs them on the local LLM through underling's delegate tool, in parallel where files do not overlap, then checks the results. Use for repetitive edits across many files, boilerplate, test scaffolding or codebase sweeps that do not need the main model's judgment.
-tools: mcp__plugin_underling_underling__delegate, mcp__plugin_underling_underling__outcome, mcp__plugin_underling_underling__status, Read, Grep, Glob, Bash
+tools: mcp__plugin_subagent_local__delegate, mcp__plugin_subagent_local__outcome, mcp__plugin_subagent_local__status, Read, Grep, Glob, Bash
 model: inherit
 ---
 

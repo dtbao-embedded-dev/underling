@@ -6,7 +6,22 @@
 
 ### Added
 
+- `delegate` reports progress every 30 seconds through MCP `notifications/progress`:
+  iteration, elapsed time, the tool call the subagent is running, files written and
+  tokens produced (or "waiting for a model slot" while queued). Long delegations no
+  longer look stuck. Sent only when the client passes a progress token.
+
 ### Changed
+
+- **Breaking:** the plugin is renamed from `underling` to `subagent` and its MCP
+  server from `underling` to `local`, so Claude Code shows the tools as
+  "Plugin Subagent Local" instead of "Plugin Underling Underling". Tool ids become
+  `mcp__plugin_subagent_local__delegate|outcome|status`, commands `/subagent:*`, and
+  the install id `subagent@underling` (the marketplace keeps its name). Update
+  permission allowlists and CLAUDE.md rules that name the old ids.
+- The installer uninstalls `underling@underling` before installing `subagent@underling`,
+  so the old and new plugin never run side by side. Plugin settings stored under the
+  old id are not carried over; enter them again or keep them in `~/.underling/config.json`.
 
 ### Fixed
 

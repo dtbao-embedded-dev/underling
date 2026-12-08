@@ -15,7 +15,8 @@ describe("plugin manifests", () => {
   it("keeps plugin.json in step with package.json", () => {
     const plugin = json(".claude-plugin/plugin.json");
     const pkg = json("package.json");
-    expect(plugin.name).toBe("underling");
+    // Claude Code shows the tools as "Plugin Subagent Local", from the plugin name and server key.
+    expect(plugin.name).toBe("subagent");
     expect(plugin.version).toBe(pkg.version);
     expect(plugin.license).toBe(pkg.license);
   });
@@ -35,7 +36,7 @@ describe("plugin manifests", () => {
     // Declared inline: a root .mcp.json is also read as the project's own MCP config
     // when Claude Code runs inside a clone, where ${CLAUDE_PLUGIN_ROOT} is not set.
     expect(existsSync(".mcp.json")).toBe(false);
-    const server = json(".claude-plugin/plugin.json").mcpServers.underling;
+    const server = json(".claude-plugin/plugin.json").mcpServers.local;
     expect(server.command).toBe("node");
     expect(server.args).toEqual(["${CLAUDE_PLUGIN_ROOT}/dist/index.js"]);
     expect(existsSync("dist/index.js")).toBe(true);
@@ -47,7 +48,7 @@ describe("plugin manifests", () => {
 
   it("lists the plugin at the repository root in the marketplace", () => {
     const m = json(".claude-plugin/marketplace.json");
-    expect(m.plugins).toEqual([expect.objectContaining({ name: "underling", source: "./" })]);
+    expect(m.plugins).toEqual([expect.objectContaining({ name: "subagent", source: "./" })]);
   });
 
   it("gives every skill and agent a description", () => {
@@ -57,7 +58,7 @@ describe("plugin manifests", () => {
     }
     const agent = readFileSync("agents/dispatcher.md", "utf8");
     expect(agent).toMatch(/^---\nname: dispatcher\n/);
-    expect(agent).toContain("mcp__plugin_underling_underling__delegate");
+    expect(agent).toContain("mcp__plugin_subagent_local__delegate");
   });
 });
 

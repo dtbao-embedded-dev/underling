@@ -44,4 +44,4 @@ On `fail`, re-delegate a sharper, narrower task with the same `task_key`. Once a
 result says the task is escalated (after `max_failures` failures, 3 by default),
 stop delegating it and write the change yourself. If `delegate` reports that the
 endpoint is unreachable or no model is configured, tell the user (and suggest
-`/underling:status`) rather than retrying in a loop.
+`/subagent:status`) rather than retrying in a loop.

@@ -6,7 +6,10 @@ import path from "node:path";
 import { Fatal, Refusal } from "./errors.mjs";
 
 export const MARKETPLACE = "underling";
-export const PLUGIN_ID = "underling@underling";
+export const PLUGIN_ID = "subagent@underling";
+// Releases before v0.4.0 installed the plugin as "underling", which Claude Code
+// showed as "Plugin Underling Underling"; it is removed so the two never run side by side.
+export const LEGACY_PLUGIN_ID = "underling@underling";
 export const GITHUB_REPO = "dtbao-embedded-dev/underling";
 
 // UNDERLING_CLAUDE_BIN overrides the CLI; a .js/.mjs path runs under this Node
@@ -63,10 +66,17 @@ export function claudeVersion() {
   return r.status === 0 ? /(\d+\.\d+\.\d+)/.exec(r.stdout)?.[1] ?? r.stdout.trim() : null;
 }
 
-/** The installed underling entry from `claude plugin list --json`, or null. */
-export function findInstalled() {
+/** The installed entry with this id from `claude plugin list --json`, or null. */
+export function findInstalled(id = PLUGIN_ID) {
   const list = readJson(mustRun(["plugin", "list", "--json"], "listing plugins"), "listing plugins");
-  return Array.isArray(list) ? list.find((p) => p.id === PLUGIN_ID) ?? null : null;
+  return Array.isArray(list) ? list.find((p) => p.id === id) ?? null : null;
+}
+
+/** Uninstalls the plugin under its pre-v0.4.0 id. Returns "removed" or "absent". */
+export function removeLegacyPlugin(dryRun) {
+  if (!findInstalled(LEGACY_PLUGIN_ID)) return "absent";
+  mustRun(["plugin", "uninstall", LEGACY_PLUGIN_ID], "removing the old underling plugin", { mutating: true, dryRun });
+  return "removed";
 }
 
 function describeSource(m) {

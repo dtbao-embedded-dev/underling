@@ -1,6 +1,6 @@
 # underling
 
-![Version](https://img.shields.io/badge/version-v0.2.0-blue)
+![Version](https://img.shields.io/badge/version-v0.3.0-blue)
 ![License](https://img.shields.io/badge/license-PolyForm--Noncommercial--1.0.0-green)
 ![MCP](https://img.shields.io/badge/MCP-server-8A2BE2)
 ![Node](https://img.shields.io/badge/Node-20%2B-339933)
@@ -44,6 +44,59 @@ Claude Code ── delegate(task, working_dir) ──► underling MCP server
 | Node.js | 20+ | Runs the bundled server `dist/index.js` |
 | A local model server | — | OpenAI-compatible, with tool calling enabled (vLLM needs `--enable-auto-tool-choice` and a `--tool-call-parser`) |
 | Git Bash | — | Windows only, for the subagent's `shell` tool; or set `shell_path` |
+
+### With the installer (Windows, Linux, macOS)
+
+From a clone, one command does the whole setup:
+
+```bash
+./install.sh            # Linux, macOS, WSL, Git Bash
+```
+
+```bat
+install.bat             :: Windows cmd or PowerShell
+```
+
+It runs four steps and stops at the first one that cannot succeed:
+
+1. **Detect** — OS and version, shell, Node.js (20+ required), Claude Code CLI
+   (required), git, and on Windows Git Bash (the subagent's `shell` tool needs it),
+   plus whether underling is already installed.
+2. **Install the plugin** with the Claude Code CLI: reuses the `underling`
+   marketplace when it exists, else adds this folder (`--github` adds the GitHub
+   repository instead), then `claude plugin install`, or `update` when the plugin
+   is already there.
+3. **Plugin settings** — asks for the endpoint URL, model, API key, context window
+   and parallel width, offering `~/.underling/config.json` values as defaults,
+   lists the endpoint's models to confirm the URL and model, and saves what you
+   typed in the plugin's own settings (`claude plugin configure`).
+4. **Delegation rules** — offers to install `templates/CLAUDE_UNDERLING.md`, a
+   stricter rule set than the skill (every code edit goes through `delegate`, with
+   four named exceptions), into `~/.claude/CLAUDE.md`.
+
+It ends with what was installed: version, scope, source, the plugin's skills,
+agent, hook and MCP server as `claude plugin details` reports them, the settings
+in effect and the rules file.
+
+```bash
+./install.sh --yes --base-url http://localhost:8000/v1 --model my-model   # no questions
+./install.sh --project /path/to/repo      # rules into that repo's CLAUDE.md
+./install.sh --no-rules                   # plugin and settings only
+./install.sh --dry-run                    # print the changing commands, change nothing
+./install.sh --uninstall                  # remove the plugin and the rules block
+```
+
+- In a terminal it asks; with `--yes`, or with piped input, it uses the flags and
+  defaults. Other flags: `--local`, `--scope user|project|local`, `--api-key`
+  (`-` removes it), `--context-tokens`, `--max-parallel`, `--no-plugin`,
+  `--target`, `--source`. `--help` lists them.
+- The rules block sits between `<!-- underling:begin -->` and
+  `<!-- underling:end -->`; a rerun replaces it, and the previous file is saved as
+  `<file>.bak`. A file that already holds an unmarked
+  `Local LLM Delegation (underling)` section is left alone (exit code 2): remove
+  that section or wrap it in the markers.
+- Exit codes: 0 done, 1 a missing prerequisite, a bad option or a failed `claude`
+  command, 2 a step refused to overwrite something it does not own.
 
 ### As a Claude Code plugin
 
@@ -204,6 +257,8 @@ The CI workflow is the authoritative build recipe, and fails when the committed
 skills/           underling (when to delegate), delegate and status commands
 agents/           dispatcher subagent
 hooks/            UserPromptSubmit reminder
+templates/        CLAUDE_UNDERLING.md delegation rules for a CLAUDE.md
+install.sh/.bat   installer entry points (scripts/install.mjs, scripts/install/)
 src/
   index.ts        entry: config, tool registration, stdio
   mcp/            one module per MCP tool

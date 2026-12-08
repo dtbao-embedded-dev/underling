@@ -7,7 +7,7 @@ updated: 2026-12-07
 source: src/config.ts, test/config.test.ts, .claude-plugin/plugin.json
 confidence: confirmed
 verified_at: 2026-12-07
-keywords: UNDERLING_CONFIG, UNDERLING_BASE_URL, UNDERLING_MODEL, context_tokens, max_parallel, profiles, extra_body, shell_path, applyCall, resolveConfig, loadConfig
+keywords: UNDERLING_CONFIG, UNDERLING_BASE_URL, UNDERLING_MODEL, context_tokens, max_parallel, profiles, extra_body, shell_path, usage_log, max_failures, applyCall, resolveConfig, loadConfig
 order: 1
 ---
 
@@ -44,6 +44,10 @@ order: 1
 | tool_result_cap | 12000 chars |
 | extra_body | {} |
 | log_file | none (stderr always) |
+| usage_log | `~/.underling/usage.jsonl`; `off` disables (resolved from `home`; `resolveConfig` without `home` leaves it off) |
+| max_failures | 3 failed attempts per task before escalation |
+
+See [usage ledger](../behavior/usage-ledger.md) for what the last two control.
 
 Validation errors are `ConfigError` naming the snake_case key and the source
 ("environment", the file path, or "profiles.<name>").

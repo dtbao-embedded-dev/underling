@@ -1,0 +1,301 @@
+// Black-box tests for scripts/install.mjs. The script is spawned, never imported
+// (it is plain JavaScript), against a fake `claude` CLI that records every call
+// and keeps marketplace/plugin state in a JSON file. Every run passes --target
+// and --source and points UNDERLING_CONFIG into a temp dir, so the real
+// ~/.claude, ~/.underling and Claude Code install are never touched.
+import { describe, expect, it, afterEach } from "vitest";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT = fileURLToPath(new URL("../scripts/install.mjs", import.meta.url));
+const REPO = fileURLToPath(new URL("..", import.meta.url));
+const BEGIN = "<!-- underling:begin -->";
+const END = "<!-- underling:end -->";
+const SOURCE = "# Rules\n\nrule one\n";
+// Port 9 (discard) is closed on test machines, so the endpoint check fails fast.
+const DEAD = "http://127.0.0.1:9/v1";
+
+const FAKE_CLAUDE = String.raw`
+import fs from "node:fs";
+const args = process.argv.slice(2);
+const stateFile = process.env.FAKE_CLAUDE_STATE;
+const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+let input = "";
+try { input = fs.readFileSync(0, "utf8"); } catch {}
+state.calls.push({ args, input });
+const save = () => fs.writeFileSync(stateFile, JSON.stringify(state));
+const cmd = args.filter((a) => !a.startsWith("--")).slice(0, 3).join(" ");
+const fail = process.env.FAKE_CLAUDE_FAIL;
+if (fail && cmd.startsWith(fail)) { save(); console.error("boom"); process.exit(1); }
+if (args[0] === "--version") console.log("2.1.339 (Claude Code)");
+else if (cmd === "plugin list") console.log(JSON.stringify(state.plugins));
+else if (cmd === "plugin marketplace list") console.log(JSON.stringify(state.marketplaces));
+else if (cmd.startsWith("plugin marketplace add")) {
+  const src = args[3];
+  state.marketplaces.push(fs.existsSync(src) ? { name: "underling", source: "directory", path: src } : { name: "underling", source: "github", repo: src });
+} else if (cmd.startsWith("plugin install")) state.plugins.push({ id: args[2], version: "0.2.0", scope: args[args.indexOf("--scope") + 1], enabled: true });
+else if (cmd.startsWith("plugin uninstall")) state.plugins = state.plugins.filter((p) => p.id !== args[2]);
+else if (cmd.startsWith("plugin configure")) state.config = { ...state.config, ...JSON.parse(input) };
+else if (cmd.startsWith("plugin details")) {
+  console.log("underling 0.2.0\n\nComponent inventory\n  Skills (3)  underling, delegate, status\n  Agents (1)  dispatcher\n  MCP servers (1)  underling\n\nProjected token cost\n  Always-on:   ~500 tok   added to every session");
+}
+save();
+`;
+
+type State = {
+  calls: { args: string[]; input: string }[];
+  plugins: { id: string; version: string; scope: string }[];
+  marketplaces: { name: string; source: string; path?: string; repo?: string }[];
+  config?: Record<string, string>;
+};
+
+const dirs: string[] = [];
+
+function setup(targetContent?: string, sourceContent: string = SOURCE, state: Partial<State> = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underling-install-"));
+  dirs.push(dir);
+  const src = path.join(dir, "src.md");
+  fs.writeFileSync(src, sourceContent);
+  const target = path.join(dir, "CLAUDE.md");
+  if (targetContent !== undefined) fs.writeFileSync(target, targetContent);
+  const fake = path.join(dir, "fake-claude.mjs");
+  fs.writeFileSync(fake, FAKE_CLAUDE);
+  const stateFile = path.join(dir, "state.json");
+  fs.writeFileSync(stateFile, JSON.stringify({ calls: [], plugins: [], marketplaces: [], ...state }));
+  const config = path.join(dir, "config.json");
+  const readState = (): State => JSON.parse(fs.readFileSync(stateFile, "utf8")) as State;
+  const env = { ...process.env, UNDERLING_CLAUDE_BIN: fake, FAKE_CLAUDE_STATE: stateFile, UNDERLING_CONFIG: config };
+  const spawn = (input: string | undefined, args: string[], extra: Record<string, string> = {}) =>
+    spawnSync(process.execPath, [SCRIPT, "--target", target, "--source", src, ...args], {
+      encoding: "utf8",
+      input: input ?? "",
+      env: { ...env, ...extra },
+    });
+  return {
+    dir, src, target, config, readState,
+    run: (...args: string[]) => spawn(undefined, args),
+    ask: (input: string, ...args: string[]) => spawn(input, ["-i", ...args]),
+    runEnv: (extra: Record<string, string>, ...args: string[]) => spawn(undefined, args, extra),
+  };
+}
+
+function commands(state: State): string[] {
+  return state.calls.map((c) => c.args.join(" "));
+}
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe("installer: delegation rules (--no-plugin)", () => {
+  it("installs into a missing target", () => {
+    const t = setup();
+    const r = t.run("--no-plugin");
+    expect(r.status).toBe(0);
+    const content = fs.readFileSync(t.target, "utf8");
+    expect(content).toContain(BEGIN);
+    expect(content).toContain("rule one");
+    expect(content).toContain(END);
+  });
+
+  it("appends to an existing target and keeps a backup", () => {
+    const t = setup("hello\n");
+    expect(t.run("--no-plugin").status).toBe(0);
+    expect(fs.readFileSync(t.target, "utf8").startsWith(`hello\n\n${BEGIN}`)).toBe(true);
+    expect(fs.readFileSync(t.target + ".bak", "utf8")).toBe("hello\n");
+  });
+
+  it("is idempotent", () => {
+    const t = setup();
+    t.run("--no-plugin");
+    const first = fs.readFileSync(t.target, "utf8");
+    const r = t.run("--no-plugin");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("unchanged");
+    expect(fs.readFileSync(t.target, "utf8")).toBe(first);
+  });
+
+  it("replaces the block when the source changes", () => {
+    const t = setup();
+    t.run("--no-plugin");
+    fs.writeFileSync(t.src, "# Rules\n\nrule two\n");
+    expect(t.run("--no-plugin").status).toBe(0);
+    const content = fs.readFileSync(t.target, "utf8");
+    expect(content).toContain("rule two");
+    expect(content).not.toContain("rule one");
+    expect(content.split(BEGIN).length - 1).toBe(1);
+  });
+
+  it("keeps a CRLF target on CRLF line endings", () => {
+    const t = setup("hello\r\nworld\r\n");
+    expect(t.run("--no-plugin").status).toBe(0);
+    const content = fs.readFileSync(t.target, "utf8");
+    expect(content).toContain("\r\n");
+    expect(content.replace(/\r\n/g, "").includes("\n")).toBe(false);
+  });
+
+  it("refuses an unmarked delegation section or a stray end marker with exit 2", () => {
+    const t = setup("# Local LLM Delegation (underling)\n");
+    const r = t.run("--no-plugin");
+    expect(r.status).toBe(2);
+    expect(r.stdout).toContain("refused");
+    expect(fs.readFileSync(t.target, "utf8")).toBe("# Local LLM Delegation (underling)\n");
+    fs.writeFileSync(t.target, `${END}\n`);
+    expect(t.run("--no-plugin").status).toBe(2);
+  });
+
+  it("uninstalls and leaves the original content behind", () => {
+    const t = setup("hello\n");
+    t.run("--no-plugin");
+    expect(t.run("--no-plugin", "--uninstall").status).toBe(0);
+    expect(fs.readFileSync(t.target, "utf8")).toBe("hello\n");
+  });
+
+  it("writes nothing on --dry-run", () => {
+    const t = setup();
+    const r = t.run("--no-plugin", "--dry-run");
+    expect(r.status).toBe(0);
+    expect(fs.existsSync(t.target)).toBe(false);
+  });
+
+  it("skips the rules when the question is declined", () => {
+    const t = setup();
+    expect(t.ask("n\n", "--no-plugin").status).toBe(0);
+    expect(fs.existsSync(t.target)).toBe(false);
+  });
+});
+
+describe("installer: options", () => {
+  it("rejects unknown or conflicting options with exit 1", () => {
+    const t = setup();
+    expect(t.run("--bogus").status).toBe(1);
+    expect(t.run("--github", "--local").status).toBe(1);
+    expect(t.run("--scope", "global").status).toBe(1);
+    expect(t.run("--no-plugin", "--no-rules").status).toBe(1);
+    expect(t.run("--no-plugin", "--model", "m").status).toBe(1);
+    expect(t.run("--max-parallel", "0").status).toBe(1);
+    expect(t.run("--base-url", "localhost:8000").status).toBe(1);
+    expect(t.readState().calls).toHaveLength(0);
+  });
+});
+
+describe("installer: full flow", () => {
+  it("detects the machine, installs the plugin from this folder and lists what it installed", () => {
+    const t = setup();
+    const r = t.run("--yes");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/\[ok\] OS +\S/);
+    expect(r.stdout).toContain("Claude Code  2.1.339");
+    const cmds = commands(t.readState());
+    expect(cmds).toContain(`plugin marketplace add ${path.resolve(REPO)}`);
+    expect(cmds).toContain("plugin install underling@underling --scope user");
+    expect(r.stdout).toContain("[ok] underling installed");
+    expect(r.stdout).toContain("underling@underling 0.2.0, scope user - installed");
+    expect(r.stdout).toMatch(/Provides +Skills \(3\) +underling, delegate, status/);
+    expect(r.stdout).toContain("Agents (1)  dispatcher");
+    expect(r.stdout).toContain("Always-on:");
+    expect(fs.readFileSync(t.target, "utf8")).toContain(BEGIN);
+  });
+
+  it("reuses an existing marketplace and updates an installed plugin", () => {
+    const t = setup(undefined, SOURCE, {
+      marketplaces: [{ name: "underling", source: "github", repo: "dtbao-embedded-dev/underling" }],
+      plugins: [{ id: "underling@underling", version: "0.1.0", scope: "user" }],
+    });
+    const r = t.run("--yes", "--no-rules");
+    expect(r.status).toBe(0);
+    const cmds = commands(t.readState());
+    expect(cmds).toContain("plugin marketplace update underling");
+    expect(cmds).toContain("plugin update underling@underling");
+    expect(cmds.some((c) => c.startsWith("plugin install"))).toBe(false);
+    expect(r.stdout).toContain("GitHub dtbao-embedded-dev/underling");
+  });
+
+  it("refuses to switch an existing marketplace's source when one is asked for explicitly", () => {
+    const t = setup(undefined, SOURCE, {
+      marketplaces: [{ name: "underling", source: "github", repo: "dtbao-embedded-dev/underling" }],
+    });
+    const r = t.run("--yes", "--local");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("claude plugin marketplace remove underling");
+  });
+
+  it("adds the GitHub marketplace with --github and honours --scope", () => {
+    const t = setup();
+    expect(t.run("--yes", "--github", "--scope", "project", "--no-rules").status).toBe(0);
+    const cmds = commands(t.readState());
+    expect(cmds).toContain("plugin marketplace add dtbao-embedded-dev/underling");
+    expect(cmds).toContain("plugin install underling@underling --scope project");
+  });
+
+  it("saves setting flags in the plugin's own settings", () => {
+    const t = setup();
+    const r = t.run("--yes", "--no-rules", "--base-url", DEAD, "--model", "m", "--max-parallel", "3", "--api-key", "-");
+    expect(r.status).toBe(0);
+    expect(t.readState().config).toEqual({ base_url: DEAD, model: "m", max_parallel: "3", api_key: "" });
+    expect(r.stdout).toContain("unreachable");
+    expect(r.stdout).toMatch(/Settings +base_url http:\/\/127\.0\.0\.1:9\/v1, model m, max_parallel 3/);
+  });
+
+  it("asks for the settings, offering the config file's values, and saves only what was typed", () => {
+    const t = setup();
+    fs.writeFileSync(t.config, JSON.stringify({ model: "old", max_parallel: 2 }));
+    const r = t.ask(`${DEAD}\n\n\n\n8\ny\n`);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("[old]");
+    expect(t.readState().config).toEqual({ base_url: DEAD, max_parallel: "8" });
+    expect(r.stdout).toMatch(/Settings +base_url http:\/\/127\.0\.0\.1:9\/v1, model old, max_parallel 8/);
+    expect(fs.readFileSync(t.target, "utf8")).toContain(BEGIN);
+  });
+
+  it("asks again after an invalid setting", () => {
+    const t = setup();
+    const r = t.ask(`not-a-url\n${DEAD}\n\n\nzero\n\nn\n`);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("expected an http(s) URL");
+    expect(r.stdout).toContain("expected a positive integer");
+    expect(t.readState().config).toEqual({ base_url: DEAD });
+    expect(fs.existsSync(t.target)).toBe(false);
+  });
+
+  it("stops before installing when the Claude Code CLI is missing", () => {
+    const t = setup();
+    const r = t.runEnv({ UNDERLING_CLAUDE_BIN: path.join(t.dir, "no-such-claude.mjs") }, "--yes");
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("[!!] Claude Code  not found on PATH");
+    expect(r.stderr).toContain("--no-plugin");
+    expect(fs.existsSync(t.target)).toBe(false);
+  });
+
+  it("reports a failing claude command with exit 1", () => {
+    const t = setup();
+    const r = t.runEnv({ FAKE_CLAUDE_FAIL: "plugin install" }, "--yes");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("installing the plugin failed");
+    expect(fs.existsSync(t.target)).toBe(false);
+  });
+
+  it("only prints the changing commands on --dry-run", () => {
+    const t = setup();
+    const r = t.run("--yes", "--dry-run", "--model", "m");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("dry run: claude plugin install underling@underling --scope user");
+    expect(r.stdout).toContain("dry run: nothing was changed");
+    const cmds = commands(t.readState());
+    expect(cmds.some((c) => /^plugin (install|configure|marketplace add)/.test(c))).toBe(false);
+    expect(fs.existsSync(t.target)).toBe(false);
+  });
+
+  it("uninstalls the plugin and the rules block", () => {
+    const t = setup("hello\n");
+    t.run("--yes");
+    const r = t.run("--yes", "--uninstall");
+    expect(r.status).toBe(0);
+    expect(t.readState().plugins).toHaveLength(0);
+    expect(fs.readFileSync(t.target, "utf8")).toBe("hello\n");
+    expect(r.stdout).toContain("[ok] underling removed");
+  });
+});

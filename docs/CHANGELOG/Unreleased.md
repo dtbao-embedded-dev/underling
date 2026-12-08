@@ -23,6 +23,15 @@
 
 ### Changed
 
+- **Breaking:** the plugin is renamed from `underling` to `subagent` and its MCP
+  server from `underling` to `local`, so Claude Code shows the tools as
+  "Plugin Subagent Local" instead of "Plugin Underling Underling". Tool ids become
+  `mcp__plugin_subagent_local__delegate|outcome|status`, commands `/subagent:*`, and
+  the install id `subagent@underling` (the marketplace keeps its name). Update
+  permission allowlists and CLAUDE.md rules that name the old ids.
+- The installer uninstalls `underling@underling` before installing `subagent@underling`,
+  so the old and new plugin never run side by side. The settings saved under the old
+  id are carried over to the new one, except the API key, which has to be entered again.
 - The installer asks for every configuration key, not only the endpoint, model, key,
   context window and parallel width. Each question shows the value the plugin has
   saved (read with `claude plugin configure --json`), else the config file's, else
@@ -34,16 +43,6 @@
   `claude plugin configure`) and passes each to the server as `UNDERLING_<KEY>`, so a
   value set by the installer or in `/config` reaches the server.
 
-- **Breaking:** the plugin is renamed from `underling` to `subagent` and its MCP
-  server from `underling` to `local`, so Claude Code shows the tools as
-  "Plugin Subagent Local" instead of "Plugin Underling Underling". Tool ids become
-  `mcp__plugin_subagent_local__delegate|outcome|status`, commands `/subagent:*`, and
-  the install id `subagent@underling` (the marketplace keeps its name). Update
-  permission allowlists and CLAUDE.md rules that name the old ids.
-- The installer uninstalls `underling@underling` before installing `subagent@underling`,
-  so the old and new plugin never run side by side. Plugin settings stored under the
-  old id are not carried over; enter them again or keep them in `~/.underling/config.json`.
-
 ### Fixed
 
 - A question or analysis task no longer comes back as a note such as "the table is in my
@@ -54,7 +53,6 @@
   version: that command keeps the running MCP server, so the old server code went on
   answering. It now says to restart Claude Code or reconnect the server through `/mcp`,
   and the README explains how to tell from `/subagent:status` which server is running.
-
 - Rerunning the installer after pulling new code did not update the plugin: it ran
   `claude plugin update`, which keeps the cached copy while the version is
   unchanged, so Claude Code went on using the old manifest and server. The installer

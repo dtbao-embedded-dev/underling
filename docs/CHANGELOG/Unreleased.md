@@ -25,4 +25,9 @@
 
 ### Fixed
 
+- A question or analysis task no longer comes back as a note such as "the table is in my
+  final message": the subagent is told its `finish` summary is the only text the caller
+  receives and must hold the answer itself, and text the model writes beside its `finish`
+  call is now kept in front of the summary instead of being dropped.
+
 ### Removed

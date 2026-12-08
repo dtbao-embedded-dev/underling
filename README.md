@@ -64,8 +64,14 @@ It runs four steps and stops at the first one that cannot succeed:
    plus whether underling is already installed.
 2. **Install the plugin** with the Claude Code CLI: reuses the `underling`
    marketplace when it exists, else adds this folder (`--github` adds the GitHub
-   repository instead), then `claude plugin install`, or `update` when the plugin
-   is already there.
+   repository instead), then `claude plugin install`. An earlier install, under
+   `subagent@underling` or the pre-v0.4.0 `underling@underling`, is uninstalled
+   first and its cached copy under `~/.claude/plugins/cache/underling/` deleted
+   (`$CLAUDE_CONFIG_DIR` when set), so the installed copy always matches the
+   source even when the version did not change; `claude plugin update` would keep
+   the old copy. Its saved settings are carried over to the new install, except
+   the API key, which Claude Code keeps masked: enter it again or pass `--api-key`.
+   `--uninstall` removes both ids and their cached copies the same way.
 3. **Plugin settings** — asks for every key of the [configuration](#configuration)
    table. Each question shows in brackets the value the plugin has saved, else the
    one in `~/.underling/config.json`, else `default <value>`, the one the server

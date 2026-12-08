@@ -20,6 +20,7 @@ const DEAD = "http://127.0.0.1:9/v1";
 
 const FAKE_CLAUDE = String.raw`
 import fs from "node:fs";
+import path from "node:path";
 const args = process.argv.slice(2);
 const stateFile = process.env.FAKE_CLAUDE_STATE;
 const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
@@ -36,10 +37,18 @@ else if (cmd === "plugin marketplace list") console.log(JSON.stringify(state.mar
 else if (cmd.startsWith("plugin marketplace add")) {
   const src = args[3];
   state.marketplaces.push(fs.existsSync(src) ? { name: "underling", source: "directory", path: src } : { name: "underling", source: "github", repo: src });
-} else if (cmd.startsWith("plugin install")) state.plugins.push({ id: args[2], version: "0.2.0", scope: args[args.indexOf("--scope") + 1], enabled: true });
-else if (cmd.startsWith("plugin uninstall")) state.plugins = state.plugins.filter((p) => p.id !== args[2]);
-else if (cmd.startsWith("plugin configure") && args.includes("--json")) {
-  const config = state.config ?? {};
+} else if (cmd.startsWith("plugin install")) {
+  // Like Claude Code, keep a copy under <config>/plugins/cache/<marketplace>/<plugin>/<version>.
+  const installPath = path.join(process.env.CLAUDE_CONFIG_DIR, "plugins", "cache", "underling", args[2].split("@")[0], "0.2.0");
+  fs.mkdirSync(installPath, { recursive: true });
+  state.plugins.push({ id: args[2], version: "0.2.0", scope: args[args.indexOf("--scope") + 1], enabled: true, installPath });
+} else if (cmd.startsWith("plugin uninstall")) {
+  // An uninstall drops the plugin's saved settings but leaves its cached copy.
+  state.plugins = state.plugins.filter((p) => p.id !== args[2]);
+  if (args[2] === "subagent@underling") delete state.config;
+  else delete state.legacyConfig;
+} else if (cmd.startsWith("plugin configure") && args.includes("--json")) {
+  const config = (args[2] === "subagent@underling" ? state.config : state.legacyConfig) ?? {};
   console.log(JSON.stringify({ schema: { api_key: { sensitive: true } }, inputs: config, configured: Object.keys(config) }));
 } else if (cmd.startsWith("plugin configure")) state.config = { ...state.config, ...JSON.parse(input) };
 else if (cmd.startsWith("plugin details")) {
@@ -50,9 +59,10 @@ save();
 
 type State = {
   calls: { args: string[]; input: string }[];
-  plugins: { id: string; version: string; scope: string }[];
+  plugins: { id: string; version: string; scope: string; installPath?: string }[];
   marketplaces: { name: string; source: string; path?: string; repo?: string }[];
   config?: Record<string, string>;
+  legacyConfig?: Record<string, string>;
 };
 
 const dirs: string[] = [];
@@ -70,15 +80,28 @@ function setup(targetContent?: string, sourceContent: string = SOURCE, state: Pa
   fs.writeFileSync(stateFile, JSON.stringify({ calls: [], plugins: [], marketplaces: [], ...state }));
   const config = path.join(dir, "config.json");
   const readState = (): State => JSON.parse(fs.readFileSync(stateFile, "utf8")) as State;
-  const env = { ...process.env, UNDERLING_CLAUDE_BIN: fake, FAKE_CLAUDE_STATE: stateFile, UNDERLING_CONFIG: config };
+  // CLAUDE_CONFIG_DIR keeps the plugin cache the installer deletes inside the temp dir.
+  const claudeDir = path.join(dir, "claude");
+  const cache = path.join(claudeDir, "plugins", "cache", "underling");
+  const env = {
+    ...process.env, UNDERLING_CLAUDE_BIN: fake, FAKE_CLAUDE_STATE: stateFile, UNDERLING_CONFIG: config,
+    CLAUDE_CONFIG_DIR: claudeDir,
+  };
   const spawn = (input: string | undefined, args: string[], extra: Record<string, string> = {}) =>
     spawnSync(process.execPath, [SCRIPT, "--target", target, "--source", src, ...args], {
       encoding: "utf8",
       input: input ?? "",
       env: { ...env, ...extra },
     });
+  /** A plugin entry as `claude plugin list --json` shows it, with its cached copy on disk. */
+  const installed = (id: string, version: string) => {
+    const installPath = path.join(cache, id.split("@")[0]!, version);
+    fs.mkdirSync(installPath, { recursive: true });
+    return { id, version, scope: "user", installPath };
+  };
+  const seed = (patch: Partial<State>) => fs.writeFileSync(stateFile, JSON.stringify({ ...readState(), ...patch }));
   return {
-    dir, src, target, config, readState,
+    dir, src, target, config, cache, readState, installed, seed,
     run: (...args: string[]) => spawn(undefined, args),
     ask: (input: string, ...args: string[]) => spawn(input, ["-i", ...args]),
     runEnv: (extra: Record<string, string>, ...args: string[]) => spawn(undefined, args, extra),
@@ -214,33 +237,70 @@ describe("installer: full flow", () => {
     expect(fs.readFileSync(t.target, "utf8")).toContain(BEGIN);
   });
 
-  it("reuses an existing marketplace and updates an installed plugin", () => {
-    const t = setup(undefined, SOURCE, {
+  it("reinstalls an installed plugin instead of updating it, deleting its cached copy and keeping its settings", () => {
+    const t = setup();
+    const old = t.installed("subagent@underling", "0.3.0");
+    t.seed({
       marketplaces: [{ name: "underling", source: "github", repo: "dtbao-embedded-dev/underling" }],
-      plugins: [{ id: "subagent@underling", version: "0.1.0", scope: "user" }],
+      plugins: [old],
+      config: { model: "kept", max_iters: "100", api_key: "secret" },
     });
     const r = t.run("--yes", "--no-rules");
     expect(r.status).toBe(0);
     const cmds = commands(t.readState());
     expect(cmds).toContain("plugin marketplace update underling");
-    expect(cmds).toContain("plugin update subagent@underling");
-    expect(cmds.some((c) => c.startsWith("plugin install"))).toBe(false);
+    expect(cmds.some((c) => c.startsWith("plugin update"))).toBe(false);
+    const removed = cmds.indexOf("plugin uninstall subagent@underling");
+    expect(removed).toBeGreaterThan(-1);
+    expect(cmds.indexOf("plugin install subagent@underling --scope user")).toBeGreaterThan(removed);
+    // The old version's copy is gone; the fresh install made its own.
+    expect(fs.existsSync(old.installPath)).toBe(false);
+    expect(r.stdout).toContain(`deleted cache ${path.join(t.cache, "subagent")}`);
+    expect(r.stdout).toContain("subagent@underling 0.2.0, scope user - reinstalled");
+    // Settings survive the uninstall, except the key Claude Code keeps masked.
+    expect(r.stdout).toContain("restored from the previous install: model, max_iters");
+    expect(r.stdout).toContain("the previous API key cannot be carried over; pass it with --api-key");
+    expect(t.readState().config).toEqual({ model: "kept", max_iters: "100" });
     expect(r.stdout).toContain("GitHub dtbao-embedded-dev/underling");
   });
 
-  it("removes the plugin installed under its pre-v0.4.0 id before installing the new one", () => {
-    const t = setup(undefined, SOURCE, {
+  it("removes the plugin installed under its pre-v0.4.0 id, its cache and keeps its settings", () => {
+    const t = setup();
+    const old = t.installed("underling@underling", "0.3.0");
+    t.seed({
       marketplaces: [{ name: "underling", source: "github", repo: "dtbao-embedded-dev/underling" }],
-      plugins: [{ id: "underling@underling", version: "0.3.0", scope: "user" }],
+      plugins: [old],
+      legacyConfig: { base_url: DEAD, max_parallel: "2" },
     });
-    const r = t.run("--yes", "--no-rules");
+    const r = t.run("--yes", "--no-rules", "--model", "m");
     expect(r.status).toBe(0);
     const cmds = commands(t.readState());
     const removed = cmds.indexOf("plugin uninstall underling@underling");
     expect(removed).toBeGreaterThan(-1);
     expect(cmds.indexOf("plugin install subagent@underling --scope user")).toBeGreaterThan(removed);
-    expect(r.stdout).toContain("legacy plugin underling@underling removed");
+    expect(r.stdout).toContain("uninstalled underling@underling");
+    expect(fs.existsSync(path.join(t.cache, "underling"))).toBe(false);
     expect(t.readState().plugins.map((p) => p.id)).toEqual(["subagent@underling"]);
+    expect(t.readState().config).toEqual({ base_url: DEAD, max_parallel: "2", model: "m" });
+  });
+
+  it("deletes cached copies an earlier uninstall left behind", () => {
+    const t = setup();
+    const stale = path.join(t.cache, "underling", "0.1.0");
+    fs.mkdirSync(stale, { recursive: true });
+    const r = t.run("--yes", "--no-rules");
+    expect(r.status).toBe(0);
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(r.stdout).toContain("plugin subagent@underling installed");
+  });
+
+  it("leaves other plugins' caches in the same marketplace alone", () => {
+    const t = setup();
+    const other = path.join(t.cache, "other-plugin", "1.0.0");
+    fs.mkdirSync(other, { recursive: true });
+    t.seed({ plugins: [t.installed("subagent@underling", "0.3.0")] });
+    expect(t.run("--yes", "--no-rules").status).toBe(0);
+    expect(fs.existsSync(other)).toBe(true);
   });
 
   it("refuses to switch an existing marketplace's source when one is asked for explicitly", () => {
@@ -291,21 +351,23 @@ describe("installer: full flow", () => {
   });
 
   it("asks every setting, showing the saved value, else the config file's, else the default", () => {
-    const t = setup(undefined, SOURCE, { config: { model: "saved", max_iters: "12", api_key: "k" } });
+    const t = setup();
+    t.seed({ plugins: [t.installed("subagent@underling", "0.3.0")], config: { model: "saved", max_iters: "12", api_key: "k" } });
     fs.writeFileSync(t.config, JSON.stringify({ model: "file", temperature: 0.5, extra_body: { top_k: 20 } }));
     const r = t.ask(answers({}, "n"));
     expect(r.status).toBe(0);
     // Prompts are printed without a newline; the last one proves every question was reached.
     expect(r.stdout).toContain("Usage log file (off disables it) [default ~/.underling/usage.jsonl]: ");
     expect(r.stdout).toContain("Model name [saved]: ");
-    expect(r.stdout).toContain("API key [set]: ");
     expect(r.stdout).toContain("Model/tool round trips per delegation [12]: ");
     expect(r.stdout).toContain("Sampling temperature (0-2) [0.5]: ");
     expect(r.stdout).toContain('Extra request fields (JSON object) [{"top_k":20}]: ');
     expect(r.stdout).toContain("Seconds per delegation [default 1800]: ");
-    expect(r.stdout).toContain("nothing changed; the plugin keeps its current values");
-    // Enter everywhere saves nothing, so the saved values stay as they were.
-    expect(commands(t.readState()).some((c) => c.includes("--values-stdin"))).toBe(false);
+    // The masked key did not survive the reinstall, so it is asked for with no value.
+    expect(r.stdout).toContain("the previous API key cannot be carried over; enter it again below");
+    expect(r.stdout).toMatch(/ {2}API key: /);
+    // Enter everywhere saves the restored values back, and only those.
+    expect(t.readState().config).toEqual({ model: "saved", max_iters: "12" });
   });
 
   it("validates typed settings and clears a saved value with -", () => {
@@ -359,9 +421,11 @@ describe("installer: full flow", () => {
   it("uninstalls the plugin and the rules block", () => {
     const t = setup("hello\n");
     t.run("--yes");
+    expect(fs.existsSync(path.join(t.cache, "subagent"))).toBe(true);
     const r = t.run("--yes", "--uninstall");
     expect(r.status).toBe(0);
     expect(t.readState().plugins).toHaveLength(0);
+    expect(fs.existsSync(path.join(t.cache, "subagent"))).toBe(false);
     expect(fs.readFileSync(t.target, "utf8")).toBe("hello\n");
     expect(r.stdout).toContain("[ok] underling removed");
   });

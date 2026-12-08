@@ -72,13 +72,6 @@ export function findInstalled(id = PLUGIN_ID) {
   return Array.isArray(list) ? list.find((p) => p.id === id) ?? null : null;
 }
 
-/** Uninstalls the plugin under its pre-v0.4.0 id. Returns "removed" or "absent". */
-export function removeLegacyPlugin(dryRun) {
-  if (!findInstalled(LEGACY_PLUGIN_ID)) return "absent";
-  mustRun(["plugin", "uninstall", LEGACY_PLUGIN_ID], "removing the old underling plugin", { mutating: true, dryRun });
-  return "removed";
-}
-
 function describeSource(m) {
   return m.source === "github" ? `GitHub ${m.repo}` : m.source === "directory" ? `folder ${m.path}` : `${m.source} ${m.url ?? m.repo ?? m.path ?? ""}`.trim();
 }
@@ -109,14 +102,12 @@ export function ensureMarketplace(want, explicit, dryRun) {
   return { source: describeSource(want.kind === "github" ? { source: "github", repo: want.repo } : { source: "directory", path: want.path }), action: "added" };
 }
 
-/** Installs the plugin, or updates it when already installed. Returns the action taken. */
+/**
+ * Installs the plugin. Never `plugin update`: with an unchanged version it keeps
+ * the old cached copy, so the caller removes any earlier install first.
+ */
 export function installPlugin(scope, dryRun) {
-  if (findInstalled()) {
-    mustRun(["plugin", "update", PLUGIN_ID], "updating the plugin", { mutating: true, dryRun });
-    return "updated";
-  }
   mustRun(["plugin", "install", PLUGIN_ID, "--scope", scope], "installing the plugin", { mutating: true, dryRun });
-  return "installed";
 }
 
 /** Stores userConfig values (strings; "" clears) in the plugin's own settings. */
@@ -133,8 +124,8 @@ export function configurePlugin(values, dryRun) {
  * `claude plugin configure <id> --json`: the options schema and the saved values,
  * or null when the CLI cannot report them (plugin not installed, older CLI).
  */
-export function pluginSettings() {
-  const r = runClaude(["plugin", "configure", PLUGIN_ID, "--json"]);
+export function pluginSettings(id = PLUGIN_ID) {
+  const r = runClaude(["plugin", "configure", id, "--json"]);
   if (r.status !== 0) return null;
   try {
     return JSON.parse(r.stdout);
@@ -143,10 +134,9 @@ export function pluginSettings() {
   }
 }
 
-export function uninstallPlugin(dryRun) {
-  if (!findInstalled()) return "absent";
-  mustRun(["plugin", "uninstall", PLUGIN_ID], "uninstalling the plugin", { mutating: true, dryRun });
-  return "removed";
+/** Uninstalls one plugin id; the caller checked that it is installed. */
+export function uninstallPlugin(id, dryRun) {
+  mustRun(["plugin", "uninstall", id], `uninstalling ${id}`, { mutating: true, dryRun });
 }
 
 /**

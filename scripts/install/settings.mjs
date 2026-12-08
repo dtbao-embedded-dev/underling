@@ -146,6 +146,19 @@ export async function reportEndpoint({ base_url, model, api_key }) {
   return true;
 }
 
+/**
+ * Saved values in the form `claude plugin configure --values-stdin` takes:
+ * single-line strings. A masked secret cannot be carried over and is left out.
+ */
+export function storableValues(values) {
+  const out = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (value === SAVED_SECRET || value === undefined || value === null) continue;
+    out[key] = typeof value === "object" ? JSON.stringify(value) : String(value);
+  }
+  return out;
+}
+
 /** "set" for a secret, a JSON object on one line, else the value as text. */
 export function shown(setting, value) {
   if (value === undefined || value === null || value === "") return "";

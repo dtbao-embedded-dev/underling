@@ -30,6 +30,8 @@ export type Config = ModelSettings & {
   retries: number;
   taskTimeoutSec: number;
   allowShell: boolean;
+  /** Send the first finish back with the task and the changes, so the model checks its work. */
+  reviewOnFinish: boolean;
   shellPath: string | undefined;
   shellTimeoutSec: number;
   toolResultCap: number;
@@ -57,6 +59,7 @@ export const DEFAULTS: Config = {
   retries: 2,
   taskTimeoutSec: 1800,
   allowShell: true,
+  reviewOnFinish: true,
   shellPath: undefined,
   shellTimeoutSec: 120,
   toolResultCap: 12000,
@@ -84,6 +87,7 @@ const SCALARS = {
   retries: ["retries", z.number().int().min(0).max(10)],
   task_timeout: ["taskTimeoutSec", posInt],
   allow_shell: ["allowShell", z.boolean()],
+  review_on_finish: ["reviewOnFinish", z.boolean()],
   shell_path: ["shellPath", z.string().min(1)],
   shell_timeout: ["shellTimeoutSec", posInt],
   tool_result_cap: ["toolResultCap", posInt],
@@ -94,6 +98,9 @@ const SCALARS = {
 } as const satisfies Record<string, readonly [keyof Config, z.ZodType]>;
 
 type ScalarKey = keyof typeof SCALARS;
+
+/** Every key a config file or an UNDERLING_<KEY> variable may set, besides `profiles`. */
+export const CONFIG_KEYS: readonly string[] = Object.keys(SCALARS);
 const PROFILE_KEYS = [
   "base_url", "api_key", "model", "context_tokens", "max_output_tokens", "temperature", "extra_body",
 ] as const satisfies readonly ScalarKey[];
@@ -102,6 +109,8 @@ const NUMBER_KEYS = new Set<ScalarKey>([
   "context_tokens", "max_output_tokens", "temperature", "max_parallel", "max_iters",
   "request_timeout", "retries", "task_timeout", "shell_timeout", "tool_result_cap", "max_failures",
 ]);
+
+const BOOLEAN_KEYS = new Set<ScalarKey>(["allow_shell", "review_on_finish"]);
 
 function check(key: string, schema: z.ZodType, value: unknown, where: string): unknown {
   const r = schema.safeParse(value);
@@ -137,7 +146,7 @@ function parseEnvValue(key: ScalarKey, raw: string): unknown {
       throw new ConfigError(`environment: extra_body — not valid JSON`);
     }
   }
-  if (key === "allow_shell") {
+  if (BOOLEAN_KEYS.has(key)) {
     const v = raw.toLowerCase();
     if (["1", "true", "yes", "on"].includes(v)) return true;
     if (["0", "false", "no", "off"].includes(v)) return false;
@@ -276,6 +285,7 @@ export function describeConfig(cfg: Config): Record<string, unknown> {
     retries: cfg.retries,
     task_timeout: cfg.taskTimeoutSec,
     allow_shell: cfg.allowShell,
+    review_on_finish: cfg.reviewOnFinish,
     shell_path: cfg.shellPath ?? "(auto)",
     shell_timeout: cfg.shellTimeoutSec,
     tool_result_cap: cfg.toolResultCap,

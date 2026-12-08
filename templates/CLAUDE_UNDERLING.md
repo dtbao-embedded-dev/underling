@@ -10,7 +10,7 @@ tree: source, tests, build scripts, configs, docs, comments, UI demos.
 
 - **Load the tool first.** `delegate`, `outcome` and `status` are deferred tools:
   before the first edit of a session, run `ToolSearch` with
-  `select:mcp__plugin_underling_underling__delegate,mcp__plugin_underling_underling__outcome,mcp__plugin_underling_underling__status`.
+  `select:mcp__plugin_subagent_local__delegate,mcp__plugin_subagent_local__outcome,mcp__plugin_subagent_local__status`.
 - **Your part is the decision, not the typing.** Read what the change touches,
   find the cause, and decide the change down to file, function and content.
   Debugging, design, subtle correctness and anything needing this conversation's
@@ -25,7 +25,7 @@ tree: source, tests, build scripts, configs, docs, comments, UI demos.
   1. A `delegate` result says the task is escalated (3 failed attempts on the
      same `task_key`).
   2. The endpoint is down (`delegate` errors or `status` says so). This is not a
-     failed attempt: do not loop, point the user to `/underling:status`, and ask
+     failed attempt: do not loop, point the user to `/subagent:status`, and ask
      whether to wait or have you write it.
   3. The user tells you, in this session, to write it yourself.
   4. The file is your own working note outside any repository: memory files,

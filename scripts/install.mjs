@@ -5,15 +5,19 @@
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cacheRootOf, defaultCacheRoot, removeCaches } from "./install/cache.mjs";
 import { updateRules } from "./install/claude-md.mjs";
 import { Fatal, Refusal, UsageError } from "./install/errors.mjs";
 import { detectPlatform, MIN_NODE_MAJOR } from "./install/platform.mjs";
 import {
-  claudeVersion, configurePlugin, ensureMarketplace, findInstalled, GITHUB_REPO,
-  installPlugin, localMarketplace, PLUGIN_ID, pluginDetails, uninstallPlugin,
+  claudeVersion, configurePlugin, ensureMarketplace, findInstalled, GITHUB_REPO, installPlugin, LEGACY_PLUGIN_ID,
+  localMarketplace, MARKETPLACE, PLUGIN_ID, pluginDetails, pluginSettings, uninstallPlugin,
 } from "./install/plugin.mjs";
 import { openPrompter } from "./install/prompt.mjs";
-import { askSettings, fileDefaults, parseSetting, reportEndpoint, SETTINGS } from "./install/settings.mjs";
+import {
+  askSettings, fileDefaults, parseSetting, reportEndpoint, SAVED_SECRET, savedValues, SETTINGS, settingsUsage,
+  shown, storableValues,
+} from "./install/settings.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const SCOPES = ["user", "project", "local"];
@@ -26,12 +30,8 @@ const USAGE = `usage: install.sh | install.bat [options]
     --local                 install from this folder (default when it is a checkout)
     --scope <scope>         user (default), project or local
     --no-plugin             skip the plugin, only handle the rules
-  settings (saved in the plugin's own settings)
-    --base-url <url>        OpenAI-compatible endpoint ending in /v1
-    --model <name>          model served by that endpoint
-    --api-key <key>         bearer key, "-" removes it
-    --context-tokens <n>    context window in tokens
-    --max-parallel <n>      delegations sent to the server at once
+  settings (saved in the plugin's own settings; "-" clears a saved value)
+${settingsUsage()}
   rules (default target: ~/.claude/CLAUDE.md)
     --project <dir>         install into <dir>/CLAUDE.md
     --target <file>         install into this file
@@ -111,7 +111,7 @@ function detect(opts) {
   }
   if (machine.claude) {
     const p = machine.installed;
-    row(p ? "ok" : "--", "underling", p ? `installed ${p.version}, scope ${p.scope}${p.enabled === false ? ", disabled" : ""}` : "not installed");
+    row(p ? "ok" : "--", "subagent", p ? `installed ${p.version}, scope ${p.scope}${p.enabled === false ? ", disabled" : ""}` : "not installed");
   }
 
   if (!machine.nodeOk) throw new Fatal(`Node.js ${MIN_NODE_MAJOR}+ is required, found ${machine.node}`);
@@ -127,15 +127,49 @@ function marketplaceWanted(opts) {
   return opts.github || !local ? { kind: "github", repo: GITHUB_REPO } : { kind: "directory", path: local };
 }
 
-async function settingsStep(opts, prompter) {
-  // Flag values become the defaults shown, so a scripted value can still be reviewed.
-  const defaults = { ...fileDefaults(), ...opts.settings };
-  const typed = prompter ? { ...opts.settings, ...(await askSettings(prompter, defaults)) } : { ...opts.settings };
-  if (!prompter && typed.base_url) await reportEndpoint({ ...defaults, ...typed });
-  configurePlugin(typed, opts.dryRun);
-  const saved = Object.keys(typed);
-  console.log(saved.length ? `  saved in the plugin: ${saved.join(", ")}` : "  nothing changed; the plugin keeps falling back to ~/.underling/config.json");
-  return { typed, effective: { ...fileDefaults(), ...typed } };
+/**
+ * Uninstalls every earlier install (this id and the pre-v0.4.0 one) and deletes
+ * their cached copies, keeping the settings each had saved: an uninstall drops them.
+ */
+function removePrevious(dryRun) {
+  const removed = [];
+  let saved = {};
+  const roots = [defaultCacheRoot(MARKETPLACE)];
+  for (const id of [LEGACY_PLUGIN_ID, PLUGIN_ID]) {
+    const entry = findInstalled(id);
+    if (!entry) continue;
+    saved = { ...saved, ...savedValues(pluginSettings(id)) };
+    roots.push(cacheRootOf(entry.installPath));
+    uninstallPlugin(id, dryRun);
+    removed.push(id);
+  }
+  return { removed, saved, caches: removeCaches(roots, dryRun) };
+}
+
+function reportRemoved(previous) {
+  for (const id of previous.removed) console.log(`  uninstalled ${id}`);
+  for (const dir of previous.caches) console.log(`  deleted cache ${dir}`);
+}
+
+async function settingsStep(opts, prompter, restored) {
+  // Claude Code keeps an API key masked, so the old one cannot be saved again.
+  const keyLost = restored.api_key === SAVED_SECRET && opts.settings.api_key === undefined;
+  const kept = storableValues(restored);
+  if (Object.keys(kept).length) console.log(`  restored from the previous install: ${Object.keys(kept).join(", ")}`);
+  if (keyLost) {
+    console.log(`  the previous API key cannot be carried over; ${prompter ? "enter it again below" : "pass it with --api-key"}`);
+  }
+  // What the server will see: the restored values over the config file. Flag
+  // values go on top, so a scripted value can still be reviewed.
+  const before = { ...fileDefaults(), ...kept };
+  const current = { ...before, ...opts.settings };
+  const typed = prompter ? { ...opts.settings, ...(await askSettings(prompter, current)) } : { ...opts.settings };
+  if (!prompter && typed.base_url) await reportEndpoint({ ...current, ...typed });
+  const toSave = { ...kept, ...typed };
+  configurePlugin(toSave, opts.dryRun);
+  const saved = Object.keys(toSave);
+  console.log(saved.length ? `  saved in the plugin: ${saved.join(", ")}` : "  nothing saved; the plugin falls back to the config file and defaults");
+  return { typed: toSave, effective: { ...before, ...typed } };
 }
 
 async function rulesStep(opts, prompter, remove) {
@@ -153,8 +187,8 @@ async function rulesStep(opts, prompter, remove) {
 }
 
 function describeSettings(settings) {
-  return SETTINGS.filter((s) => settings.effective[s.key] !== undefined && settings.effective[s.key] !== "")
-    .map((s) => `${s.key} ${s.kind === "secret" ? "set" : settings.effective[s.key]}`)
+  return SETTINGS.filter((s) => shown(s, settings.effective[s.key]) !== "")
+    .map((s) => `${s.key} ${shown(s, settings.effective[s.key])}`)
     .join(", ") || "(none - set base_url and model before delegating)";
 }
 
@@ -180,7 +214,9 @@ function printSummary(result, opts) {
     line("Rules", `${r.file} - ${r.status}${r.backup ? ` (backup: ${r.backup})` : ""}${r.reason ? `: ${r.reason}` : ""}`);
   }
   if (!opts.uninstall && result.plugin && !opts.dryRun) {
-    console.log("\nNext: restart Claude Code (or run /reload-plugins), then /underling:status");
+    // /reload-plugins rereads skills and the manifest but keeps a running MCP server.
+    console.log("\nNext: restart Claude Code, or reconnect the server with /mcp → plugin:subagent:local → Reconnect");
+    console.log("      (/reload-plugins does not restart it), then run /subagent:status");
   }
 }
 
@@ -190,12 +226,16 @@ async function install(opts, prompter, step) {
     step();
     const market = ensureMarketplace(marketplaceWanted(opts), opts.github || opts.local, opts.dryRun);
     console.log(`  marketplace "underling" ${market.action}: ${market.source}`);
-    const action = installPlugin(opts.scope, opts.dryRun);
+    // Reinstall rather than update, so the cached copy always matches the source.
+    const previous = removePrevious(opts.dryRun);
+    reportRemoved(previous);
+    installPlugin(opts.scope, opts.dryRun);
+    const action = previous.removed.length ? "reinstalled" : "installed";
     console.log(`  plugin ${PLUGIN_ID} ${action}`);
     result.plugin = { action, source: market.source };
 
     step();
-    result.settings = await settingsStep(opts, prompter);
+    result.settings = await settingsStep(opts, prompter, previous.saved);
     if (!opts.dryRun) {
       result.plugin.version = findInstalled()?.version;
       result.plugin.details = pluginDetails();
@@ -212,9 +252,10 @@ async function uninstall(opts, prompter, step) {
   const result = {};
   if (opts.plugin) {
     step();
-    const action = uninstallPlugin(opts.dryRun);
-    console.log(`  plugin ${PLUGIN_ID}: ${action === "absent" ? "not installed" : action}`);
-    result.plugin = { action: action === "absent" ? "not installed" : action };
+    const previous = removePrevious(opts.dryRun);
+    if (previous.removed.length === 0) console.log(`  plugin ${PLUGIN_ID}: not installed`);
+    reportRemoved(previous);
+    result.plugin = { action: previous.removed.length ? "removed" : "not installed" };
   }
   if (opts.rules) {
     step();

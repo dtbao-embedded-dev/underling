@@ -48,12 +48,15 @@ describe("resolveConfig precedence", () => {
         UNDERLING_MAX_PARALLEL: "6",
         UNDERLING_TEMPERATURE: "0.3",
         UNDERLING_ALLOW_SHELL: "false",
+        UNDERLING_REVIEW_ON_FINISH: "off",
         UNDERLING_EXTRA_BODY: '{"top_k":20}',
       },
     });
     expect(cfg.maxParallel).toBe(6);
     expect(cfg.temperature).toBe(0.3);
     expect(cfg.allowShell).toBe(false);
+    expect(cfg.reviewOnFinish).toBe(false);
+    expect(DEFAULTS.reviewOnFinish).toBe(true);
     expect(cfg.extraBody).toEqual({ top_k: 20 });
   });
 

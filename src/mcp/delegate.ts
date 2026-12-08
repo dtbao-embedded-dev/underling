@@ -4,14 +4,19 @@
  * for the calling assistant.
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { runDelegation, type AgentDeps, type DelegationResult } from "../agent.js";
+import { runDelegation, type AgentDeps, type AgentProgress, type DelegationResult } from "../agent.js";
 import type { Attempts, TaskState } from "../attempts.js";
 import { ConfigError, applyCall, type Config } from "../config.js";
 import type { Gate } from "../gate.js";
 import { appendRecord, briefTokens } from "../ledger.js";
 import { log } from "../log.js";
 import { escalationNotice, recordEscalation } from "../escalation.js";
+import { PROGRESS_INTERVAL_MS, formatProgress, startHeartbeat } from "../progress.js";
+
+type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
 export const delegateSchema = {
   task: z.string().min(1).describe(
@@ -36,6 +41,7 @@ export function formatResult(r: DelegationResult, cfg: Config, task?: TaskInfo):
   const parts = [head];
   if (r.touched.length) parts.push(`files written: ${r.touched.join(", ")}`);
   if (r.changes) parts.push(`git changes:\n${r.changes}`);
+  if (r.answer) parts.push(`answer:\n${r.answer}`);
   if (r.summary) parts.push(`summary:\n${r.summary}`);
   if (r.status !== "error") {
     const est = r.usage.estimated ? " (estimated)" : "";
@@ -52,6 +58,19 @@ export function formatResult(r: DelegationResult, cfg: Config, task?: TaskInfo):
   return parts.join("\n\n");
 }
 
+/**
+ * Sends read() as an MCP progress notification every intervalMs, when the
+ * client asked for progress (sent a progressToken). Returns the stop function.
+ */
+export function startProgress(extra: Extra, read: () => string, intervalMs = PROGRESS_INTERVAL_MS): () => void {
+  const token = extra._meta?.progressToken;
+  if (token === undefined) return () => {};
+  return startHeartbeat(read, (message, tick) => extra.sendNotification({
+    method: "notifications/progress",
+    params: { progressToken: token, progress: tick, message },
+  }), intervalMs);
+}
+
 export function registerDelegate(
   server: McpServer, cfg: Config, gate: Gate, attempts: Attempts, deps?: AgentDeps,
 ): void {
@@ -62,7 +81,7 @@ export function registerDelegate(
         "Hand a self-contained coding task to a local LLM subagent that reads, edits and runs commands inside working_dir, then returns a summary and the git changes. Use for mechanical or bulk work: searches, boilerplate, repetitive edits, test scaffolding. Several calls may run in parallel; give each its own working_dir or non-overlapping files. Pass the returned task_key on a retry; after max_failures failed attempts the task is handed back to you.",
       inputSchema: delegateSchema,
     },
-    async (args) => {
+    async (args, extra) => {
       let callCfg: Config;
       try {
         callCfg = applyCall(cfg, {
@@ -86,7 +105,14 @@ export function registerDelegate(
       if (begun.state.escalated) {
         return { content: [{ type: "text", text: escalationNotice(key, cfg.maxFailures) }], isError: true };
       }
-      const result = await gate.run(() => runDelegation(callCfg, input, deps));
+      let latest: AgentProgress | undefined;
+      const stopProgress = startProgress(extra, () => formatProgress(latest, (Date.now() - started) / 1000));
+      let result: DelegationResult;
+      try {
+        result = await gate.run(() => runDelegation(callCfg, input, deps, (p) => { latest = p; }));
+      } finally {
+        stopProgress();
+      }
       const ended = attempts.end(workingDir, key, result.status);
       const durationS = (Date.now() - started) / 1000;
 

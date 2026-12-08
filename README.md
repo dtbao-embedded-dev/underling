@@ -1,6 +1,6 @@
 # underling
 
-![Version](https://img.shields.io/badge/version-v0.3.0-blue)
+![Version](https://img.shields.io/badge/version-v0.4.0-blue)
 ![License](https://img.shields.io/badge/license-PolyForm--Noncommercial--1.0.0-green)
 ![MCP](https://img.shields.io/badge/MCP-server-8A2BE2)
 ![Node](https://img.shields.io/badge/Node-20%2B-339933)
@@ -64,12 +64,20 @@ It runs four steps and stops at the first one that cannot succeed:
    plus whether underling is already installed.
 2. **Install the plugin** with the Claude Code CLI: reuses the `underling`
    marketplace when it exists, else adds this folder (`--github` adds the GitHub
-   repository instead), then `claude plugin install`, or `update` when the plugin
-   is already there.
-3. **Plugin settings** — asks for the endpoint URL, model, API key, context window
-   and parallel width, offering `~/.underling/config.json` values as defaults,
-   lists the endpoint's models to confirm the URL and model, and saves what you
-   typed in the plugin's own settings (`claude plugin configure`).
+   repository instead), then `claude plugin install`. An earlier install, under
+   `subagent@underling` or the pre-v0.4.0 `underling@underling`, is uninstalled
+   first and its cached copy under `~/.claude/plugins/cache/underling/` deleted
+   (`$CLAUDE_CONFIG_DIR` when set), so the installed copy always matches the
+   source even when the version did not change; `claude plugin update` would keep
+   the old copy. Its saved settings are carried over to the new install, except
+   the API key, which Claude Code keeps masked: enter it again or pass `--api-key`.
+   `--uninstall` removes both ids and their cached copies the same way.
+3. **Plugin settings** — asks for every key of the [configuration](#configuration)
+   table. Each question shows in brackets the value the plugin has saved, else the
+   one in `~/.underling/config.json`, else `default <value>`, the one the server
+   uses when the key is unset. Enter keeps it; `-` clears a saved value. After the
+   API key it lists the endpoint's models to confirm the URL and model. Only what
+   you typed is saved, in the plugin's own settings (`claude plugin configure`).
 4. **Delegation rules** — offers to install `templates/CLAUDE_UNDERLING.md`, a
    stricter rule set than the skill (every code edit goes through `delegate`, with
    four named exceptions), into `~/.claude/CLAUDE.md`.
@@ -87,9 +95,10 @@ in effect and the rules file.
 ```
 
 - In a terminal it asks; with `--yes`, or with piped input, it uses the flags and
-  defaults. Other flags: `--local`, `--scope user|project|local`, `--api-key`
-  (`-` removes it), `--context-tokens`, `--max-parallel`, `--no-plugin`,
-  `--target`, `--source`. `--help` lists them.
+  defaults. Every setting has a flag named after its key (`--max-iters 40`,
+  `--review-on-finish false`; `-` clears it). Other flags: `--local`,
+  `--scope user|project|local`, `--no-plugin`, `--target`, `--source`. `--help`
+  lists them with the defaults.
 - The rules block sits between `<!-- underling:begin -->` and
   `<!-- underling:end -->`; a rerun replaces it, and the previous file is saved as
   `<file>.bak`. A file that already holds an unmarked
@@ -101,19 +110,35 @@ in effect and the rules file.
 ### As a Claude Code plugin
 
 ```text
-/plugin install underling --marketplace dtbao-embedded-dev/underling
+/plugin install subagent --marketplace dtbao-embedded-dev/underling
 ```
 
 or, in two steps:
 
 ```text
 /plugin marketplace add dtbao-embedded-dev/underling
-/plugin install underling@underling
+/plugin install subagent@underling
 ```
 
-Claude Code asks for the endpoint URL, model, API key, context window and parallel
-width. Any field left blank falls back to `~/.underling/config.json`, then to the
-built-in default. Run `/underling:status` to check the connection.
+Claude Code asks for the plugin settings, one per [configuration](#configuration)
+key. Any field left blank falls back to `~/.underling/config.json`, then to the
+built-in default. Run `/subagent:status` to check the connection.
+
+After an update, or a rebuild of `dist/index.js`, the new server code runs only once
+the MCP server restarts: restart Claude Code, or run `/mcp`, pick
+`plugin:subagent:local` and choose **Reconnect**. `/reload-plugins` rereads the
+skills, the commands and the manifest but keeps the running server. `/subagent:status`
+lists every configuration key, so a key missing from its output means the old
+server is still running.
+
+> **Upgrading from v0.3.x or older.** The plugin was named `underling`, and
+> Claude Code showed its tools as "Plugin Underling Underling". It is now
+> `subagent` with the MCP server `local`, shown as "Plugin Subagent Local", so
+> tool ids are `mcp__plugin_subagent_local__*` and commands are `/subagent:*`.
+> The installer removes the old plugin for you; by hand, run
+> `claude plugin uninstall underling@underling`, then install `subagent@underling`
+> and enter its settings again. Update any permission allowlist or CLAUDE.md
+> rule that names the old tool ids.
 
 The plugin adds:
 
@@ -121,8 +146,9 @@ The plugin adds:
 |------|------|--------------|
 | MCP tools | `delegate`, `outcome`, `status` | Run a delegation; report its review; show configuration, endpoint health and the usage log |
 | Skill | `underling` | Tells Claude when to delegate and how to write a self-contained task |
-| Commands | `/underling:delegate <task>`, `/underling:status` | Delegate on demand; check the setup |
+| Commands | `/subagent:delegate <task>`, `/subagent:status` | Delegate on demand; check the setup |
 | Agent | `dispatcher` | Splits bulk work into parallel delegations and checks the results |
+| Progress | MCP `notifications/progress` | Every 30 s while a delegation runs: iteration, elapsed time, current tool call, files written, tokens |
 | Hook | `UserPromptSubmit` | Adds a one-line reminder only when a prompt asks for the local model or describes bulk mechanical work |
 
 ### As a plain MCP server
@@ -139,7 +165,7 @@ Ask in plain language — "delegate adding a license header to every file in src
 the local model" — or call the command directly:
 
 ```text
-/underling:delegate add an exported subtract(a, b) next to add() in src/calc.ts and a test; run npm test
+/subagent:delegate add an exported subtract(a, b) next to add() in src/calc.ts and a test; run npm test
 ```
 
 The `delegate` tool's arguments:
@@ -156,6 +182,13 @@ The `delegate` tool's arguments:
 A delegation ends when the model calls `finish` (`finished`), answers twice
 without calling a tool (`answered`), reaches `max_iters`, or exceeds
 `task_timeout`. A backend failure returns an error result instead.
+
+`finish` carries two fields, shown in the result as `answer:` and `summary:`: the
+content the task asked for (a list, a table, findings) and a note on what was done
+and verified. A read-only task that finishes with an empty answer is sent back
+once to fill it in. With `review_on_finish` on (the default), the first `finish` is
+also sent back with the task, the files written and `git diff --stat`, so the model
+checks its claim against the work before it calls `finish` again.
 
 ### Usage log and escalation
 
@@ -209,6 +242,7 @@ The config file is the JSON file named by `UNDERLING_CONFIG`, else
 | `retries` | `UNDERLING_RETRIES` | 2 | Retries on network errors, 429 and 5xx |
 | `task_timeout` | `UNDERLING_TASK_TIMEOUT` | 1800 | Seconds per delegation |
 | `allow_shell` | `UNDERLING_ALLOW_SHELL` | `true` | `false` removes the `shell` tool |
+| `review_on_finish` | `UNDERLING_REVIEW_ON_FINISH` | `true` | Send the first `finish` back with the task and the changes for a self-check; `false` saves that round trip |
 | `shell_path` | `UNDERLING_SHELL_PATH` | Git Bash on Windows, else bash | Shell for the `shell` tool (`cmd` and PowerShell also work) |
 | `shell_timeout` | `UNDERLING_SHELL_TIMEOUT` | 120 | Seconds per shell command |
 | `tool_result_cap` | `UNDERLING_TOOL_RESULT_CAP` | 12000 | Characters of a tool result fed back to the model |
@@ -246,6 +280,10 @@ npm run typecheck
 npm test
 npm run build      # rewrites dist/index.js; commit it — the plugin runs the bundle
 ```
+
+A plugin installed from this folder picks up the new bundle only after its MCP
+server restarts (`/mcp` → `plugin:subagent:local` → **Reconnect**);
+`/reload-plugins` is not enough.
 
 The CI workflow is the authoritative build recipe, and fails when the committed
 `dist/` does not match the sources.

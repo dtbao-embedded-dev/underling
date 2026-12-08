@@ -6,7 +6,10 @@ import path from "node:path";
 import { Fatal, Refusal } from "./errors.mjs";
 
 export const MARKETPLACE = "underling";
-export const PLUGIN_ID = "underling@underling";
+export const PLUGIN_ID = "subagent@underling";
+// Releases before v0.4.0 installed the plugin as "underling", which Claude Code
+// showed as "Plugin Underling Underling"; it is removed so the two never run side by side.
+export const LEGACY_PLUGIN_ID = "underling@underling";
 export const GITHUB_REPO = "dtbao-embedded-dev/underling";
 
 // UNDERLING_CLAUDE_BIN overrides the CLI; a .js/.mjs path runs under this Node
@@ -63,10 +66,10 @@ export function claudeVersion() {
   return r.status === 0 ? /(\d+\.\d+\.\d+)/.exec(r.stdout)?.[1] ?? r.stdout.trim() : null;
 }
 
-/** The installed underling entry from `claude plugin list --json`, or null. */
-export function findInstalled() {
+/** The installed entry with this id from `claude plugin list --json`, or null. */
+export function findInstalled(id = PLUGIN_ID) {
   const list = readJson(mustRun(["plugin", "list", "--json"], "listing plugins"), "listing plugins");
-  return Array.isArray(list) ? list.find((p) => p.id === PLUGIN_ID) ?? null : null;
+  return Array.isArray(list) ? list.find((p) => p.id === id) ?? null : null;
 }
 
 function describeSource(m) {
@@ -99,14 +102,12 @@ export function ensureMarketplace(want, explicit, dryRun) {
   return { source: describeSource(want.kind === "github" ? { source: "github", repo: want.repo } : { source: "directory", path: want.path }), action: "added" };
 }
 
-/** Installs the plugin, or updates it when already installed. Returns the action taken. */
+/**
+ * Installs the plugin. Never `plugin update`: with an unchanged version it keeps
+ * the old cached copy, so the caller removes any earlier install first.
+ */
 export function installPlugin(scope, dryRun) {
-  if (findInstalled()) {
-    mustRun(["plugin", "update", PLUGIN_ID], "updating the plugin", { mutating: true, dryRun });
-    return "updated";
-  }
   mustRun(["plugin", "install", PLUGIN_ID, "--scope", scope], "installing the plugin", { mutating: true, dryRun });
-  return "installed";
 }
 
 /** Stores userConfig values (strings; "" clears) in the plugin's own settings. */
@@ -119,10 +120,23 @@ export function configurePlugin(values, dryRun) {
   });
 }
 
-export function uninstallPlugin(dryRun) {
-  if (!findInstalled()) return "absent";
-  mustRun(["plugin", "uninstall", PLUGIN_ID], "uninstalling the plugin", { mutating: true, dryRun });
-  return "removed";
+/**
+ * `claude plugin configure <id> --json`: the options schema and the saved values,
+ * or null when the CLI cannot report them (plugin not installed, older CLI).
+ */
+export function pluginSettings(id = PLUGIN_ID) {
+  const r = runClaude(["plugin", "configure", id, "--json"]);
+  if (r.status !== 0) return null;
+  try {
+    return JSON.parse(r.stdout);
+  } catch {
+    return null;
+  }
+}
+
+/** Uninstalls one plugin id; the caller checked that it is installed. */
+export function uninstallPlugin(id, dryRun) {
+  mustRun(["plugin", "uninstall", id], `uninstalling ${id}`, { mutating: true, dryRun });
 }
 
 /**

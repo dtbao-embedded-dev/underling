@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { CONFIG_KEYS, DEFAULTS, describeConfig } from "../src/config.js";
 
 const json = (p: string) => JSON.parse(readFileSync(p, "utf8"));
 
@@ -15,14 +16,15 @@ describe("plugin manifests", () => {
   it("keeps plugin.json in step with package.json", () => {
     const plugin = json(".claude-plugin/plugin.json");
     const pkg = json("package.json");
-    expect(plugin.name).toBe("underling");
+    // Claude Code shows the tools as "Plugin Subagent Local", from the plugin name and server key.
+    expect(plugin.name).toBe("subagent");
     expect(plugin.version).toBe(pkg.version);
     expect(plugin.license).toBe(pkg.license);
   });
 
-  it("declares user settings without defaults, so the config file is not overridden", () => {
+  it("declares every config key as a user setting without defaults, so the config file is not overridden", () => {
     const { userConfig } = json(".claude-plugin/plugin.json");
-    expect(Object.keys(userConfig).sort()).toEqual(["api_key", "base_url", "context_tokens", "max_parallel", "model"]);
+    expect(Object.keys(userConfig).sort()).toEqual([...CONFIG_KEYS].sort());
     for (const opt of Object.values(userConfig) as Array<Record<string, unknown>>) {
       expect(opt).not.toHaveProperty("default");
       expect(opt.title).toBeTruthy();
@@ -35,7 +37,7 @@ describe("plugin manifests", () => {
     // Declared inline: a root .mcp.json is also read as the project's own MCP config
     // when Claude Code runs inside a clone, where ${CLAUDE_PLUGIN_ROOT} is not set.
     expect(existsSync(".mcp.json")).toBe(false);
-    const server = json(".claude-plugin/plugin.json").mcpServers.underling;
+    const server = json(".claude-plugin/plugin.json").mcpServers.local;
     expect(server.command).toBe("node");
     expect(server.args).toEqual(["${CLAUDE_PLUGIN_ROOT}/dist/index.js"]);
     expect(existsSync("dist/index.js")).toBe(true);
@@ -45,9 +47,24 @@ describe("plugin manifests", () => {
     }
   });
 
+  it("gives the installer a flag per user setting, in order, with the server's defaults", () => {
+    const r = spawnSync(process.execPath, ["scripts/install.mjs", "--help"], { encoding: "utf8" });
+    expect(r.status).toBe(0);
+    const rows = [...r.stdout.matchAll(/^ {4}--([a-z-]+) <[^>]+> +.*?(?:\(default ([^)]*)\))?$/gm)]
+      .map((m) => ({ key: m[1]!.replace(/-/g, "_"), def: m[2] }))
+      .filter((row) => CONFIG_KEYS.includes(row.key));
+    expect(rows.map((row) => row.key)).toEqual(Object.keys(json(".claude-plugin/plugin.json").userConfig));
+    // Defaults that are plain values must be the ones the server really uses.
+    const server = describeConfig(DEFAULTS);
+    for (const { key, def } of rows) {
+      if (def !== undefined && /^(\d+(\.\d+)?|true|false)$/.test(def)) expect(String(server[key])).toBe(def);
+    }
+    expect(rows.find((row) => row.key === "base_url")?.def).toBe(server.base_url);
+  });
+
   it("lists the plugin at the repository root in the marketplace", () => {
     const m = json(".claude-plugin/marketplace.json");
-    expect(m.plugins).toEqual([expect.objectContaining({ name: "underling", source: "./" })]);
+    expect(m.plugins).toEqual([expect.objectContaining({ name: "subagent", source: "./" })]);
   });
 
   it("gives every skill and agent a description", () => {
@@ -57,7 +74,7 @@ describe("plugin manifests", () => {
     }
     const agent = readFileSync("agents/dispatcher.md", "utf8");
     expect(agent).toMatch(/^---\nname: dispatcher\n/);
-    expect(agent).toContain("mcp__plugin_underling_underling__delegate");
+    expect(agent).toContain("mcp__plugin_subagent_local__delegate");
   });
 });
 
